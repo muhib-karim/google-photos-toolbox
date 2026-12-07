@@ -1437,4 +1437,59 @@ describe('ISTQB Security Audit Regressions: Migration Bridge & Takeout Reconcile
     expect(stored.find((i) => i.mediaKey === 'mk-2')?.descriptionFull).toBeUndefined();
     expect(stored.find((i) => i.mediaKey === 'mk-3')?.descriptionFull).toBeUndefined();
   });
+
+  it('[v2.0.1 Live-Site Regression] preserves real Google Photos E7 fixed-point GPS coordinates (including near-equator) across Migration Bridge and Takeout Reconciler', () => {
+    const nycE7 = makeItem(1, {
+      fileName: 'NYC_REAL.jpg',
+      // Exact E7 integer coordinates from real Google Photos lcxiM fixture (40.7127752, -74.0059728)
+      geoLocation: { coordinates: [407127752, -740059728], name: 'New York, NY' },
+    });
+    const quitoEquatorE7 = makeItem(2, {
+      fileName: 'QUITO_EQUATOR.jpg',
+      // Near-equator E7: lat=0.000005 deg (50), lng=-78.455 deg (-784550000) — must scale pairwise!
+      geoLocation: { coordinates: [50, -784550000], name: 'Mitad del Mundo' },
+    });
+    const nullIsland = makeItem(3, {
+      fileName: 'NULL_ISLAND.jpg',
+      geoLocation: { coordinates: [0, 0] },
+    });
+
+    const manifest = buildImmichManifest([nycE7, quitoEquatorE7, nullIsland], []);
+    expect(manifest.assets[0].latitude).toBeCloseTo(40.7127752, 7);
+    expect(manifest.assets[0].longitude).toBeCloseTo(-74.0059728, 7);
+    expect(manifest.assets[1].latitude).toBeCloseTo(0.000005, 7);
+    expect(manifest.assets[1].longitude).toBeCloseTo(-78.455, 6);
+    expect(manifest.assets[2].latitude).toBeNull();
+    expect(manifest.assets[2].longitude).toBeNull();
+
+    const sidecars = buildPhotoPrismExifToolSidecars([nycE7, quitoEquatorE7, nullIsland], []);
+    expect(sidecars[0].GPSLatitude).toBeCloseTo(40.7127752, 7);
+    expect(sidecars[0].GPSLatitudeRef).toBe('N');
+    expect(sidecars[0].GPSLongitude).toBeCloseTo(74.0059728, 7);
+    expect(sidecars[0].GPSLongitudeRef).toBe('W');
+    expect(sidecars[1].GPSLatitude).toBeCloseTo(0.000005, 7);
+    expect(sidecars[1].GPSLongitude).toBeCloseTo(78.455, 6);
+    expect(sidecars[2].GPSLatitude).toBeUndefined();
+
+    // Takeout Reconciler must recognize real E7 cloud GPS as present (0 false cloudGpsMissing flags!)
+    const takeoutEntries: TakeoutEntry[] = [
+      {
+        fileName: 'NYC_REAL.jpg',
+        timestampMs: nycE7.timestamp,
+        latitude: 40.7127752,
+        longitude: -74.0059728,
+        sourceFormat: 'takeout-sidecars',
+      },
+      {
+        fileName: 'QUITO_EQUATOR.jpg',
+        timestampMs: quitoEquatorE7.timestamp,
+        latitude: 0.000005,
+        longitude: -78.455,
+        sourceFormat: 'takeout-sidecars',
+      },
+    ];
+    const report = reconcileTakeoutAgainstCloud(takeoutEntries, [nycE7, quitoEquatorE7], 'takeout-sidecars');
+    expect(report.gpsGapCount).toBe(0);
+    expect(report.matched.every((m) => m.gpsMissingInCloud === false)).toBe(true);
+  });
 });

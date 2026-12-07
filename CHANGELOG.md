@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.1] - 2026-12-08
+
+### Fixed — Live `photos.google.com` Production Audit Hardening
+- **Firefox Desktop & Android MV3 Native `world: "MAIN"` (`src/platforms/extension-firefox/manifest.json`)**: Upgraded Firefox `.xpi` (`strict_min_version: "128.0"` for `gecko` & `gecko_android`) from `bridge.js` + `<script src="moz-extension://...">` (which live `photos.google.com`'s `'strict-dynamic'` CSP blocks) to Firefox 128+ native MV3 `content_scripts[].world = "MAIN"` and `permissions: ["activeTab", "scripting"]`, removing `bridge.js` and `web_accessible_resources` completely.
+- **CSP-Nonce + Cached Trusted Types Bookmarklet Loader (`scripts/build.mjs`)**: Updated the 1-tap `bookmarklet-loader.txt` (432 bytes) to copy the live page's script nonce via IDL `document.scripts[i].nonce` and cache its Trusted Types policy (`window.__gptbTT`), passing Google Photos' exact live dual CSP (`script-src 'nonce-...' 'strict-dynamic'` + `require-trusted-types-for 'script'`) cleanly on first and repeat taps across Chromium, Firefox, and WebKit.
+- **Real Google Photos E7 Fixed-Point GPS Coordinate Normalization (`src/engine/geo.ts`)**: Real Google Photos `lcxiM` and `fDcn4b` responses encode GPS coordinates as E7 integers (`[407127752, -740059728]` for NYC). Added shared pairwise `normalizeGeoCoordinates()` across Migration Bridge (Immich / PhotoPrism / ExifTool / CSV / JSON), Takeout Reconciler (`hasValidCloudGps`), Metadata CSV export, Duplicate Merge, Quota Forecast health score, and Single-Pass Filters so 100% of real geotagged Google Photos items are preserved accurately (including near-equator E7 coordinates).
+- **Userscript Sandbox Event Bridging (`src/ui/app.ts`)**: Bound `gptb:toggle` and `keydown` listeners across both `getPageWindow()` (`unsafeWindow`) and sandbox `window` with clean teardown in `destroy()`, ensuring DevTools/page `window.dispatchEvent(new CustomEvent('gptb:toggle'))` toggles the drawer inside Tampermonkey/Violentmonkey sandboxes.
+- **Multiplexed `batchexecute` Automatic Single-RPC Degradation (`src/api/batchexecute.ts`)**: Added an automatic single-RPC safety net in `executeBatchChunk` so if Google ever returns `HTTP 400`, untagged `'generic'` envelopes, or unresolved failures on a multi-call multiplexed batch, remaining calls seamlessly fall back to canonical individual single-RPC `request()` calls with full per-item error isolation.
+- **Concurrency-Safe Atomic Extension Staging (`scripts/build.mjs`)**: Built extension archives inside per-PID staging directories before atomic mirroring so parallel test workers never collide on `dist/extension-*` directories.
+
+---
+
 ## [2.0.0] - 2026-12-08
 
 ### Added — Pro Toolbox Expansion (6 Pillars)
@@ -62,6 +74,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Responsive Shadow DOM UI (desktop command drawer + mobile bottom sheet), O(1) rAF-coalesced `RingLog` with JSONL export, Screen Wake Lock guard, Dry-Run Preview, 1-Item Canary mode, inline 2-step Arm/Confirm controls, resumable IndexedDB checkpoints, and native `gptk-date-restorer` JSON import with account verification.
 - Deterministic release archives with `SHA256SUMS.txt`, GitHub Actions CI/Release/Pages workflows, Vitest test suite, and reproducible head-to-head benchmarks.
 
+[2.0.1]: https://github.com/muhib-karim/google-photos-toolbox/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/muhib-karim/google-photos-toolbox/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/muhib-karim/google-photos-toolbox/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/muhib-karim/google-photos-toolbox/compare/v1.0.0...v1.0.1

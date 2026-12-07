@@ -3,10 +3,10 @@
 | Document Attribute | Value |
 | :--- | :--- |
 | **Product** | Google Photos Toolbox (`google-photos-toolbox`) |
-| **Target Release** | `v2.0.0` |
+| **Target Release** | `v2.0.1` |
 | **Standard Alignment** | ISTQB CTFL/CTAL & ISO/IEC/IEEE 29119-3 (Master Test Plan & RTM) |
 | **Test Runner & Tooling** | Vitest `3.x` (Node + `happy-dom` + `fake-indexeddb`), ESLint `9.x`, TypeScript `5.8` (`strict`), Playwright (Chromium + MV3, Firefox, WebKit) |
-| **Automated Test Inventory** | **13 Vitest suites / 212 tests** + **61 multi-engine Playwright E2E checks** (21 Chromium + MV3 / 20 Firefox / 20 WebKit) + **10 100k-scale stress checks** + **dual-arch benchmarks** |
+| **Automated Test Inventory** | **13 Vitest suites / 216 tests** + **61 multi-engine Playwright E2E checks** (live Google Photos dual `'strict-dynamic'` + Trusted Types CSP on Chromium + MV3, Firefox, WebKit) + **10 100k-scale stress checks** + **dual-arch benchmarks** |
 
 ---
 
@@ -16,7 +16,7 @@
 - **Zero runtime dependencies** (`package.json` `"dependencies": {}`) — every parser, cryptographic-free hash, CSV serializer, IndexedDB wrapper, and Shadow DOM renderer is self-contained and audited in-tree.
 - **100% client-side execution** — zero telemetry, zero remote script loading, zero external servers; all network traffic stays on `https://photos.google.com/*`.
 - **Strict Trusted Types CSP compliance** — zero `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, or `trustedTypes.createPolicy('default', ...)` clobbering.
-- **Chrome Web Store MV3 & Firefox AMO compliance** — minimal least-privilege permissions (`activeTab`, `scripting` for Chromium; `activeTab` for Firefox), `world: "MAIN"` content injection, complete 16/32/48/128 px PNG icons, <2 MB release archives, and synchronized privacy disclosures.
+- **Chrome Web Store MV3 & Firefox AMO compliance** — minimal least-privilege permissions (`activeTab`, `scripting` for both Chromium & Firefox ≥ 128), native `world: "MAIN"` content injection (zero `web_accessible_resources`), complete 16/32/48/128 px PNG icons, <2 MB release archives, and synchronized privacy disclosures.
 - **Cross-browser & cross-architecture parity** — verified across Chromium (Desktop + MV3 extension), Firefox (Desktop + Android manifest), and WebKit/Safari on both **ARM64** (`benchmarks/results.json`) and **x86_64** (`benchmarks/results-x86_64.json`).
 
 ### 1.2 In-Scope vs. Out-of-Scope

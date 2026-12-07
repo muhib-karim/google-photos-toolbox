@@ -490,6 +490,70 @@ describe('BatchExecuteTransport.requestBatch', () => {
     ).rejects.toBeInstanceOf(TaskStoppedError);
     expect(aimd.limit).toBe(3);
   });
+
+  it('auto-degrades seamlessly to individual single-RPC calls when a multi-call batch receives HTTP 400', async () => {
+    const fetchMock = vi
+      .fn()
+      // Multi-call batch rejected with HTTP 400
+      .mockResolvedValueOnce(makeResponse('', 400, 'Bad Request'))
+      // Individual single-RPC fallback calls succeed in order (with per-item error isolation)
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'fDcn4b', '["ok-1"]', null, null, null, 'generic']]))
+      )
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'fDcn4b', null, null, null, [5], 'generic']]))
+      )
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'fDcn4b', '["ok-3"]', null, null, null, 'generic']]))
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const transport = new BatchExecuteTransport({ maxRetries: 3, retryBaseDelayMs: 0 });
+    const results = await transport.requestBatch([
+      { rpcid: 'fDcn4b', payload: ['mk1', 1, null, null, 1] },
+      { rpcid: 'fDcn4b', payload: ['mk2', 1, null, null, 1] },
+      { rpcid: 'fDcn4b', payload: ['mk3', 1, null, null, 1] },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(4); // 1 rejected batch + 3 single-RPC calls
+    expect(results[0]).toEqual({ rpcid: 'fDcn4b', ok: true, data: ['ok-1'] });
+    expect(results[1]!.ok).toBe(false);
+    expect(isApiRejection(results[1]!.error)).toBe(true);
+    expect((results[1]!.error as ApiRequestError).code).toBe(5);
+    expect(results[2]).toEqual({ rpcid: 'fDcn4b', ok: true, data: ['ok-3'] });
+
+    // Confirm single-RPC fallback used canonical "generic" tag
+    const { fReq: fallbackReq } = parseFormBody(fetchMock.mock.calls[1]![1] as RequestInit);
+    expect(fallbackReq).toEqual([[['fDcn4b', '["mk1",1,null,null,1]', null, 'generic']]]);
+  });
+
+  it('auto-degrades seamlessly to single-RPC calls when a multi-call batch receives only an untagged "generic" envelope', async () => {
+    const fetchMock = vi
+      .fn()
+      // Server ignored numeric batch tags "1","2" and returned only "generic"
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'AQNOFd', '[]', null, null, null, 'generic']]))
+      )
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'AQNOFd', '"saved-1"', null, null, null, 'generic']]))
+      )
+      .mockResolvedValueOnce(
+        makeResponse(makeBatchBody([['wrb.fr', 'AQNOFd', '"saved-2"', null, null, null, 'generic']]))
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const transport = new BatchExecuteTransport({ maxRetries: 3, retryBaseDelayMs: 0 });
+    const results = await transport.requestBatch([
+      { rpcid: 'AQNOFd', payload: [null, 'cap 1', 'dk1'] },
+      { rpcid: 'AQNOFd', payload: [null, 'cap 2', 'dk2'] },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(results).toEqual([
+      { rpcid: 'AQNOFd', ok: true, data: 'saved-1' },
+      { rpcid: 'AQNOFd', ok: true, data: 'saved-2' },
+    ]);
+  });
 });
 
 // ─── PhotosApiClient ──────────────────────────────────────────────────

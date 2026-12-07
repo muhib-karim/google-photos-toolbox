@@ -816,6 +816,40 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     }
   });
 
+  it('receives gptb:toggle dispatched on unsafeWindow inside sandboxed userscript managers and cleans up on destroy', () => {
+    const fakePageWin = new EventTarget() as unknown as Window;
+    const prevUnsafe = (globalThis as unknown as { unsafeWindow?: Window }).unsafeWindow;
+    (globalThis as unknown as { unsafeWindow?: Window }).unsafeWindow = fakePageWin;
+    try {
+      const core = createMockCore();
+      app = new ToolboxApp(core as unknown as ToolboxCore, { version: '2.0.1', buildTarget: 'userscript' });
+      app.mount();
+
+      const backdrop = app.shadowRoot!.querySelector<HTMLElement>('[data-role="backdrop"]')!;
+      expect(backdrop.hidden).toBe(true);
+
+      // Dispatch on page unsafeWindow (not sandbox window) -> opens & closes drawer
+      fakePageWin.dispatchEvent(new CustomEvent('gptb:toggle'));
+      expect(backdrop.hidden).toBe(false);
+
+      fakePageWin.dispatchEvent(new CustomEvent('gptb:toggle'));
+      expect(backdrop.hidden).toBe(true);
+
+      app.destroy();
+      app = null;
+
+      // After destroy, dispatching on unsafeWindow must be a no-op
+      fakePageWin.dispatchEvent(new CustomEvent('gptb:toggle'));
+      expect(backdrop.hidden).toBe(true);
+    } finally {
+      if (prevUnsafe === undefined) {
+        delete (globalThis as unknown as { unsafeWindow?: Window }).unsafeWindow;
+      } else {
+        (globalThis as unknown as { unsafeWindow?: Window }).unsafeWindow = prevUnsafe;
+      }
+    }
+  });
+
   it('switches sources, filters albums via AlbumPicker, runs Dry-Run preview with cluster badges, and executes inline 2-step confirmation without window.confirm', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
     const core = createMockCore();

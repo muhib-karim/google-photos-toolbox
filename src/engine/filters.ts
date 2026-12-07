@@ -1,4 +1,5 @@
 import type { Filter, MediaItem, SortMode } from '../types';
+import { normalizeGeoCoordinates } from './geo';
 
 const SIZE_UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {
   '': 1,
@@ -461,23 +462,14 @@ export function compileFilterPredicate(
     if (hasDurationFilter && !inRange(item.duration, minDur, maxDur)) return false;
 
     if (needsGeoCoords) {
-      const coords = item.geoLocation?.coordinates;
-      const validCoords =
-        Array.isArray(coords) &&
-        coords.length >= 2 &&
-        typeof coords[0] === 'number' &&
-        typeof coords[1] === 'number' &&
-        Number.isFinite(coords[0]) &&
-        Number.isFinite(coords[1]);
+      const normalized = normalizeGeoCoordinates(item.geoLocation?.coordinates);
+      const validCoords = normalized !== null;
 
       if (!matchBool(hasLocation, 'true', validCoords)) return false;
 
       if (hasGpsBox) {
-        if (!validCoords) return false;
-        const rawLat = coords[0];
-        const rawLng = coords[1];
-        const lat = Math.abs(rawLat) > 360 ? rawLat / 1e7 : rawLat;
-        const lng = Math.abs(rawLng) > 360 ? rawLng / 1e7 : rawLng;
+        if (!normalized) return false;
+        const [lat, lng] = normalized;
 
         if (lat < south || lat > north) return false;
         if (crossesAntimeridian) {

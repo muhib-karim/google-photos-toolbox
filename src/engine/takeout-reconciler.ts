@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import type { DateRestorerEngine } from './date-restorer';
 import { errorMessage } from './executor';
+import { normalizeGeoCoordinates } from './geo';
 
 const DAY_MS = 86_400_000;
 const MAX_VALID_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
@@ -1045,14 +1046,7 @@ function isSameUtcCalendarDay(msA: number, msB: number): boolean {
 }
 
 function hasValidCloudGps(item: MediaItem): boolean {
-  const coords = item.geoLocation?.coordinates;
-  if (!Array.isArray(coords) || coords.length < 2) return false;
-  const lat = coords[0];
-  const lng = coords[1];
-  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
-  return !(lat === 0 && lng === 0);
+  return normalizeGeoCoordinates(item.geoLocation?.coordinates) !== null;
 }
 
 /**

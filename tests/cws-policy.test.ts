@@ -229,19 +229,20 @@ describe('Chrome Web Store & Firefox AMO policy compliance suite', () => {
       expect(manifest.description.length).toBeLessThanOrEqual(CWS_DESCRIPTION_MAX_CHARS);
       expect(manifest.homepage_url).toMatch(/^https:\/\//);
       expect(manifest.homepage_url).toBe('https://muhib-karim.github.io/google-photos-toolbox/');
-      expect(manifest.permissions).toEqual(['activeTab']);
+      expect(manifest.permissions).toEqual(['activeTab', 'scripting']);
       expect(manifest.host_permissions).toEqual(EXPECTED_HOST_PERMISSIONS);
+      expect(manifest.content_scripts).toHaveLength(1);
+      expect(manifest.content_scripts[0].world).toBe('MAIN');
+      expect(manifest.content_scripts[0].run_at).toBe('document_idle');
+      expect(manifest.content_scripts[0].all_frames).toBe(false);
+      expect(manifest.content_scripts[0].matches).toEqual(EXPECTED_HOST_PERMISSIONS);
+      expect(manifest.content_scripts[0].js).toEqual(['content-main.js']);
       expect(manifest.browser_specific_settings?.gecko?.id).toBe(
         'google-photos-toolbox@muhib-karim.dev',
       );
       expect(manifest.browser_specific_settings?.gecko?.strict_min_version).toBe('128.0');
       expect(manifest.browser_specific_settings?.gecko_android?.strict_min_version).toBe('128.0');
-      expect(manifest.web_accessible_resources).toEqual([
-        {
-          resources: ['page-bundle.js'],
-          matches: EXPECTED_HOST_PERMISSIONS,
-        },
-      ]);
+      expect(manifest.web_accessible_resources).toBeUndefined();
 
       for (const size of REQUIRED_ICON_SIZES) {
         const key = String(size);
@@ -285,13 +286,13 @@ describe('Chrome Web Store & Firefox AMO policy compliance suite', () => {
 
     it('guarantees Firefox extension bundles contain zero dynamic code, remote scripts, or unsafe HTML sinks', () => {
       const extDir = path.join(DIST, 'extension-firefox');
-      const pageBundle = fs.readFileSync(path.join(extDir, 'page-bundle.js'), 'utf8');
-      const bridgeJs = fs.readFileSync(path.join(extDir, 'bridge.js'), 'utf8');
+      const contentMain = fs.readFileSync(path.join(extDir, 'content-main.js'), 'utf8');
       const popupJs = fs.readFileSync(path.join(extDir, 'popup.js'), 'utf8');
+      const popupHtml = fs.readFileSync(path.join(extDir, 'popup.html'), 'utf8');
 
-      assertZeroRemoteCodeAndDomSecurity(pageBundle, 'extension-firefox/page-bundle.js');
-      assertZeroRemoteCodeAndDomSecurity(bridgeJs, 'extension-firefox/bridge.js');
+      assertZeroRemoteCodeAndDomSecurity(contentMain, 'extension-firefox/content-main.js');
       assertZeroRemoteCodeAndDomSecurity(popupJs, 'extension-firefox/popup.js');
+      assertZeroRemoteCodeAndDomSecurity(popupHtml, 'extension-firefox/popup.html');
     });
   });
 
@@ -339,11 +340,12 @@ describe('Chrome Web Store & Firefox AMO policy compliance suite', () => {
       expect(chromiumEntries.has('popup.html')).toBe(true);
       expect(chromiumEntries.has('popup.js')).toBe(true);
 
-      // Cross-check Firefox archived entries
+      // Cross-check Firefox archived entries (native MV3 MAIN world, zero bridge/WAR)
       const firefoxEntries = parseZipEntries(fs.readFileSync(firefoxXpiPath));
       expect(firefoxEntries.has('manifest.json')).toBe(true);
-      expect(firefoxEntries.has('bridge.js')).toBe(true);
-      expect(firefoxEntries.has('page-bundle.js')).toBe(true);
+      expect(firefoxEntries.has('content-main.js')).toBe(true);
+      expect(firefoxEntries.has('bridge.js')).toBe(false);
+      expect(firefoxEntries.has('page-bundle.js')).toBe(false);
       expect(firefoxEntries.has('popup.html')).toBe(true);
       expect(firefoxEntries.has('popup.js')).toBe(true);
     });

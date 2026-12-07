@@ -63,7 +63,7 @@ import {
   reconcileTakeoutAgainstCloud,
 } from './takeout-reconciler';
 
-export const TOOLBOX_VERSION = '2.0.0';
+export const TOOLBOX_VERSION = '2.0.1';
 
 const VALID_ACTION_IDS: ReadonlySet<string> = new Set<ActionId>([
   'toExistingAlbum',

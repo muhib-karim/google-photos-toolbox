@@ -9,6 +9,7 @@ import type {
   StorageQuota,
 } from '../types';
 import { filterMediaSinglePass } from './filters';
+import { normalizeGeoCoordinates } from './geo';
 import { SMART_RECIPES } from './recipes';
 import { findExactDuplicates } from './similarity';
 
@@ -53,15 +54,7 @@ function isVideoItem(item: MediaItem): boolean {
 }
 
 function hasValidGps(item: MediaItem): boolean {
-  const coords = item.geoLocation?.coordinates;
-  return (
-    Array.isArray(coords) &&
-    coords.length >= 2 &&
-    typeof coords[0] === 'number' &&
-    typeof coords[1] === 'number' &&
-    Number.isFinite(coords[0]) &&
-    Number.isFinite(coords[1])
-  );
+  return normalizeGeoCoordinates(item.geoLocation?.coordinates) !== null;
 }
 
 function formatUtcYearMonth(year: number, monthIndex0: number): string {

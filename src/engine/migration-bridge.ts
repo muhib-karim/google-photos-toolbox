@@ -9,6 +9,7 @@ import type {
   MigrationExportResult,
   MigrationPreflightReport,
 } from '../types';
+import { normalizeGeoCoordinates } from './geo';
 
 const MAX_VALID_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 const FORMULA_INJECTION_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
@@ -114,16 +115,7 @@ function formatExifOffset(tzSec: number): string {
 }
 
 function extractValidCoordinates(item: MediaItem): [number, number] | null {
-  const coords = item.geoLocation?.coordinates;
-  if (!Array.isArray(coords) || coords.length < 2) return null;
-  const lat = coords[0];
-  const lng = coords[1];
-  if (typeof lat !== 'number' || typeof lng !== 'number') return null;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  // Ignore Null Island (0, 0) sentinel coordinates
-  if (lat === 0 && lng === 0) return null;
-  return [lat, lng];
+  return normalizeGeoCoordinates(item.geoLocation?.coordinates);
 }
 
 function resolveFileName(item: MediaItem): string {

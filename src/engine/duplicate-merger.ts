@@ -14,6 +14,7 @@ import type {
   SimilarityCluster,
 } from '../types';
 import { errorMessage } from './executor';
+import { normalizeGeoCoordinates } from './geo';
 
 const MIN_EARLIEST_DATE_DELTA_MS = 60_000;
 const TRASH_BATCH_SIZE = 500;
@@ -42,15 +43,7 @@ function getItemDescription(item: MediaItem): string {
 }
 
 function hasValidGeoCoordinates(geo: GeoLocation | undefined): geo is GeoLocation {
-  const coords = geo?.coordinates;
-  return (
-    Array.isArray(coords) &&
-    coords.length >= 2 &&
-    typeof coords[0] === 'number' &&
-    typeof coords[1] === 'number' &&
-    Number.isFinite(coords[0]) &&
-    Number.isFinite(coords[1])
-  );
+  return normalizeGeoCoordinates(geo?.coordinates) !== null;
 }
 
 function getReclaimableItemBytes(item: MediaItem): number {
@@ -232,11 +225,10 @@ export function planDuplicateMerge(
     if (!hasValidGeoCoordinates(winner.geoLocation)) {
       const geoDonor = losers.find((loser) => hasValidGeoCoordinates(loser.geoLocation));
       if (geoDonor?.geoLocation) {
+        const normalizedCoords = normalizeGeoCoordinates(geoDonor.geoLocation.coordinates);
         inheritedGeo = {
           ...geoDonor.geoLocation,
-          coordinates: geoDonor.geoLocation.coordinates
-            ? [...geoDonor.geoLocation.coordinates]
-            : undefined,
+          coordinates: normalizedCoords ? [...normalizedCoords] : undefined,
         };
         geoNotesCount++;
         notes.push(

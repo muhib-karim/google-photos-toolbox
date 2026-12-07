@@ -176,10 +176,13 @@ describe('multi-platform build outputs', () => {
     expect(manifest.browser_specific_settings?.gecko?.strict_min_version).toBe('128.0');
     expect(manifest.browser_specific_settings?.gecko_android?.strict_min_version).toBe('128.0');
 
-    expect(manifest.content_scripts[0].js).toContain('bridge.js');
-    expect(manifest.web_accessible_resources[0].resources).toContain('page-bundle.js');
+    expect(manifest.permissions).toContain('activeTab');
+    expect(manifest.permissions).toContain('scripting');
+    expect(manifest.content_scripts[0].world).toBe('MAIN');
+    expect(manifest.content_scripts[0].js).toContain('content-main.js');
+    expect(manifest.web_accessible_resources).toBeUndefined();
 
-    for (const rel of ['bridge.js', 'page-bundle.js', 'popup.html', 'popup.js']) {
+    for (const rel of ['content-main.js', 'popup.html', 'popup.js']) {
       const full = path.join(extDir, rel);
       expect(fs.existsSync(full)).toBe(true);
       expect(fs.statSync(full).size).toBeGreaterThan(100);
@@ -193,8 +196,9 @@ describe('multi-platform build outputs', () => {
     expect(fs.existsSync(xpiPath)).toBe(true);
     const entries = parseZipEntries(fs.readFileSync(xpiPath));
     expect(entries.has('manifest.json')).toBe(true);
-    expect(entries.has('bridge.js')).toBe(true);
-    expect(entries.has('page-bundle.js')).toBe(true);
+    expect(entries.has('content-main.js')).toBe(true);
+    expect(entries.has('bridge.js')).toBe(false);
+    expect(entries.has('page-bundle.js')).toBe(false);
     expect(entries.has('popup.html')).toBe(true);
     expect(entries.has('icons/icon48.png')).toBe(true);
   });
@@ -211,7 +215,9 @@ describe('multi-platform build outputs', () => {
     const loader = fs.readFileSync(loaderPath, 'utf8').trim();
     expect(loader.startsWith('javascript:')).toBe(true);
     expect(loader.length).toBeLessThan(1000);
-    expect(loader.length).toBeLessThan(400);
+    expect(loader.length).toBeLessThan(500);
+    expect(loader).toContain('.nonce');
+    expect(loader).toContain('trustedTypes');
 
     const inline = fs.readFileSync(inlinePath, 'utf8').trim();
     expect(inline.startsWith('javascript:')).toBe(true);

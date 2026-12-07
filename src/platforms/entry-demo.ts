@@ -531,7 +531,7 @@ function bruteForceCluster64(words: Uint32Array, count: number, maxDist: number)
 }
 
 async function initDemo(): Promise<void> {
-  const version = typeof __GPTB_VERSION__ === 'string' ? __GPTB_VERSION__ : '2.0.0';
+  const version = typeof __GPTB_VERSION__ === 'string' ? __GPTB_VERSION__ : '2.0.1';
 
   setSessionOverride({
     account: 'demo@photos.sandbox',

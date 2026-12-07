@@ -120,13 +120,13 @@ One TypeScript codebase compiles deterministically via `esbuild` (bit-for-bit id
 
 | Target | Entry | Output | Notes |
 | --- | --- | --- | --- |
-| Universal Userscript | `entry-userscript.ts` | `dist/google-photos-toolbox.user.js` (`81.55 KB` gz) | Tampermonkey / Violentmonkey / Safari Userscripts / Stay |
-| Chromium MV3 Extension | `entry-extension.ts` | `dist/google-photos-toolbox-chromium-mv3.zip` (`93.00 KB`) | CWS-ready `"world": "MAIN"` — Desktop Chromium + Android Kiwi/Quetta/Lemur/Mises |
-| Firefox WebExtension | `entry-extension.ts` | `dist/google-photos-toolbox-firefox.xpi` (`93.64 KB`) | `gecko` + `gecko_android` ≥ 128.0 via `bridge.js` + `web_accessible_resources` |
-| Mobile Bookmarklet | `entry-bookmarklet.ts` | `dist/bookmarklet-loader.txt` (`332 B`) & `bookmarklet-inline.txt` | Auto-opens mobile bottom sheet on tap in stock Mobile Chrome & Safari |
-| Interactive 50k Demo | `entry-demo.ts` | `docs/demo-bundle.js` (`86.74 KB` gz) | Powers the live GitHub Pages 50,000-photo sandbox & live CPU benchmark |
+| Universal Userscript | `entry-userscript.ts` | `dist/google-photos-toolbox.user.js` (`81.71 KB` gz) | Tampermonkey / Violentmonkey / Safari Userscripts / Stay |
+| Chromium MV3 Extension | `entry-extension.ts` | `dist/google-photos-toolbox-chromium-mv3.zip` (`93.16 KB`) | CWS-ready `"world": "MAIN"` — Desktop Chromium + Android Kiwi/Quetta/Lemur/Mises |
+| Firefox WebExtension | `entry-extension.ts` | `dist/google-photos-toolbox-firefox.xpi` (`93.19 KB`) | Native MV3 `"world": "MAIN"` for `gecko` + `gecko_android` ≥ 128.0 (zero `web_accessible_resources`) |
+| Mobile Bookmarklet | `entry-bookmarklet.ts` | `dist/bookmarklet-loader.txt` (`432 B`) & `bookmarklet-inline.txt` | Live CSP-nonce + cached Trusted Types loader; auto-opens mobile bottom sheet on tap |
+| Interactive 50k Demo | `entry-demo.ts` | `docs/demo-bundle.js` (`86.88 KB` gz) | Powers the live GitHub Pages 50,000-photo sandbox & live CPU benchmark |
 
-See [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) for the complete ISO/IEC/IEEE 29119 Master Test Plan, Requirements Traceability Matrix (`REQ-01`–`REQ-22`), 212 automated Vitest tests, 61 multi-engine real-browser Playwright assertions, and 100k scale stress benchmarks.
+See [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) for the complete ISO/IEC/IEEE 29119 Master Test Plan, Requirements Traceability Matrix (`REQ-01`–`REQ-22`), 216 automated Vitest tests, 61 multi-engine real-browser Playwright assertions (under Google Photos' exact dual `'strict-dynamic'` + Trusted Types CSP), and 100k scale stress benchmarks.
 
 ## Honest Performance Boundaries
 

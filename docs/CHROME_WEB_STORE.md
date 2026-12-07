@@ -195,13 +195,13 @@ Because Google Photos Toolbox collects, harvests, and transmits **zero** data to
 
 - **Gecko Add-on ID:** `google-photos-toolbox@muhib-karim.dev`
 - **Minimum Versions:** Firefox Desktop `128.0` (`gecko.strict_min_version`) and Firefox for Android `128.0` (`gecko_android.strict_min_version`)
-- **Permissions:** `["activeTab"]` + `host_permissions: ["https://photos.google.com/*"]`
-- **Architecture Note for AMO Reviewers:** Because Firefox MV3 content scripts execute in an isolated world without Chromium's `world: "MAIN"` manifest property, `bridge.js` injects the locally bundled `page-bundle.js` via `browser.runtime.getURL('page-bundle.js')` declared under `web_accessible_resources` restricted strictly to `https://photos.google.com/*`. No inline `<script>` text or remote URLs are ever injected.
+- **Permissions:** `["activeTab", "scripting"]` + `host_permissions: ["https://photos.google.com/*"]`
+- **Architecture Note for AMO Reviewers:** Firefox `128.0+` (Desktop & Android) natively supports MV3 `content_scripts[].world = "MAIN"` and `browser.scripting.executeScript({ world: "MAIN" })`. The extension injects the locally bundled `content-main.js` directly into Google Photos' `MAIN` world with zero `web_accessible_resources`, zero inline `<script>` injection, and full compliance with Google Photos' live `'strict-dynamic'` + Trusted Types CSP.
 - **Data Collection Declaration (AMO):** No personal, technical, or interaction data is collected or transmitted.
 
 ### Reproducible Build Instructions for AMO Source Review
 
-Because `page-bundle.js` is bundled and minified from TypeScript via `esbuild`, upload a clean source archive alongside `dist/google-photos-toolbox-firefox.xpi` during AMO submission.
+Because `content-main.js` is bundled and minified from TypeScript via `esbuild`, upload a clean source archive alongside `dist/google-photos-toolbox-firefox.xpi` during AMO submission.
 
 #### 1. Generate Clean Source Archive (Maintainer Step)
 

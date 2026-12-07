@@ -494,8 +494,17 @@ async function runShowcaseMobile(browser, baseUrl) {
   await context.close();
 }
 
+const LIVE_PHOTOS_NONCE = 'gptbLiveNonce2026';
+// Exact live HTTP CSP policies served by https://photos.google.com/ (captured via live HEAD audit):
+// Policy 1: script-src 'nonce-...' 'unsafe-inline' 'unsafe-eval' 'strict-dynamic' https: http:; object-src 'none'; base-uri 'self'
+// Policy 2: require-trusted-types-for 'script'
+const LIVE_PHOTOS_CSP = [
+  `script-src 'nonce-${LIVE_PHOTOS_NONCE}' 'unsafe-inline' 'unsafe-eval' 'strict-dynamic' https: http:; object-src 'none'; base-uri 'self'`,
+  `require-trusted-types-for 'script'`,
+].join(', ');
+
 async function runStrictTrustedTypesAndIndexedDB(browser) {
-  console.log(`\n[Suite 3] Strict Trusted Types CSP + Real Browser IndexedDB + Userscript/Bookmarklet (${BROWSER_NAME})`);
+  console.log(`\n[Suite 3] Live Google Photos CSP (strict-dynamic + Trusted Types) + Real IndexedDB + Userscript/Bookmarklet (${BROWSER_NAME})`);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors = [];
@@ -509,7 +518,7 @@ async function runStrictTrustedTypesAndIndexedDB(browser) {
   <head>
     <meta charset="utf-8" />
     <title>Google Photos Mock</title>
-    <script>
+    <script nonce="${LIVE_PHOTOS_NONCE}">
       window.WIZ_global_data = {
         SNlM0e: 'strict-csp-at-token',
         FdrFJe: '987654321',
@@ -532,25 +541,39 @@ async function runStrictTrustedTypesAndIndexedDB(browser) {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        // Real Google Photos enforces Trusted Types!
-        'Content-Security-Policy': "require-trusted-types-for 'script';",
+        // Exact dual CSP headers enforced by live https://photos.google.com/
+        'Content-Security-Policy': LIVE_PHOTOS_CSP,
       },
       body: mockPhotosHtml(isLocked),
     });
   });
 
-  // 3A. Userscript under strict Trusted Types CSP + real IndexedDB persistence across reload
+  // Intercept hosted GitHub Pages bookmarklet URL so Suite 3B tests the REAL dist/bookmarklet-loader.txt loader!
+  const bmCode = fs.readFileSync(path.join(DIST, 'bookmarklet.js'), 'utf8');
+  await page.route('https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js', async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+      },
+      body: bmCode,
+    });
+  });
+
+  // 3A. Userscript under live strict-dynamic + Trusted Types CSP + real IndexedDB persistence across reload
   await page.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded' });
   const userscriptCode = fs.readFileSync(path.join(DIST, 'google-photos-toolbox.user.js'), 'utf8');
-  await page.evaluate((code) => {
-    // Execute cleanly via eval-free trusted script or Function in page context (emulating Tampermonkey injection)
+  await page.evaluate(({ code, nonce }) => {
+    // Emulate userscript manager injection into page context with nonce + TrustedScript
     const policy = window.trustedTypes
       ? window.trustedTypes.createPolicy('tm_harness', { createScript: (s) => s })
       : null;
     const s = document.createElement('script');
+    s.nonce = nonce;
     s.textContent = policy ? policy.createScript(code) : code;
     document.head.appendChild(s);
-  }, userscriptCode);
+  }, { code: userscriptCode, nonce: LIVE_PHOTOS_NONCE });
 
   await waitForEval(
     page,
@@ -581,18 +604,19 @@ async function runStrictTrustedTypesAndIndexedDB(browser) {
   });
   assert(idbWrite.backend === 'indexeddb', `Expected real indexeddb backend, got ${idbWrite.backend}`);
   assert(idbWrite.mediaCount === 5000, `Expected 5000 IDB items, got ${idbWrite.mediaCount}`);
-  pass('Strict Trusted Types CSP + Real Browser IndexedDB write (5k)', `backend=${idbWrite.backend}, ${idbWrite.writeMs.toFixed(1)}ms`);
+  pass('Live dual CSP + Real Browser IndexedDB write (5k)', `backend=${idbWrite.backend}, ${idbWrite.writeMs.toFixed(1)}ms`);
 
   // Reload page -> re-inject userscript -> verify persistence across real browser page reload!
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.evaluate((code) => {
+  await page.evaluate(({ code, nonce }) => {
     const policy = window.trustedTypes
       ? window.trustedTypes.createPolicy('tm_harness_2', { createScript: (s) => s })
       : null;
     const s = document.createElement('script');
+    s.nonce = nonce;
     s.textContent = policy ? policy.createScript(code) : code;
     document.head.appendChild(s);
-  }, userscriptCode);
+  }, { code: userscriptCode, nonce: LIVE_PHOTOS_NONCE });
   await waitForEval(page, () => Boolean(window.gptb), 10_000);
 
   const idbRead = await page.evaluate(async () => {
@@ -623,32 +647,60 @@ async function runStrictTrustedTypesAndIndexedDB(browser) {
   assert(lockedUnlocked, 'Locked Folder source did not unlock on SPA navigation');
   pass('Live SPA /lockedfolder detection', 'Locked Folder source unlocked dynamically');
 
-  // 3B. Bookmarklet bundle under strict Trusted Types CSP
+  // 3B. REAL dist/bookmarklet-loader.txt execution under Google Photos' EXACT live strict-dynamic + Trusted Types CSP!
   await page.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded' });
-  const bmCode = fs.readFileSync(path.join(DIST, 'bookmarklet.js'), 'utf8');
+  const loaderTxt = fs.readFileSync(path.join(DIST, 'bookmarklet-loader.txt'), 'utf8').trim();
+  const loaderJs = loaderTxt.replace(/^javascript:/, '');
+  // Execute real bookmarklet loader code from main world (NOT inside a nonce-bearing script!)
   await page.evaluate((code) => {
-    const policy = window.trustedTypes
-      ? window.trustedTypes.createPolicy('bm_harness', { createScript: (s) => s })
+    const pol = window.trustedTypes
+      ? window.trustedTypes.createPolicy('bmk_eval_harness', { createScript: (s) => s })
       : null;
-    const s = document.createElement('script');
-    s.textContent = policy ? policy.createScript(code) : code;
-    document.head.appendChild(s);
-  }, bmCode);
-  await page.waitForTimeout(300);
-  const bmOpen = await page.evaluate(() => {
-    const sr = document.getElementById('gptb-host')?.shadowRoot;
-    const backdrop = sr?.querySelector('.gptb-backdrop');
-    return Boolean(backdrop && !backdrop.hasAttribute('hidden') && getComputedStyle(backdrop).display !== 'none');
-  });
-  assert(bmOpen, 'Bookmarklet did not auto-open under strict Trusted Types CSP');
-  pass('Bookmarklet auto-open under strict Trusted Types CSP', '0 CSP violations');
+    (0, eval)(pol ? pol.createScript(code) : code);
+  }, loaderJs);
 
-  assert(errors.length === 0, `Trusted Types / IDB errors: ${errors.join('; ')}`);
+  await waitForEval(
+    page,
+    () => {
+      const sr = document.getElementById('gptb-host')?.shadowRoot;
+      const backdrop = sr?.querySelector('.gptb-backdrop');
+      return Boolean(window.gptb && backdrop && !backdrop.hasAttribute('hidden') && getComputedStyle(backdrop).display !== 'none');
+    },
+    10_000,
+  );
+  // Confirm loader actually copied the live page nonce onto the injected <script> tag
+  const injectedNonce = await page.evaluate(() => {
+    const injected = Array.from(document.scripts).find((s) =>
+      s.src.includes('google-photos-toolbox/bookmarklet.js'),
+    );
+    return injected?.nonce || '';
+  });
+  assert(
+    injectedNonce === LIVE_PHOTOS_NONCE,
+    `Bookmarklet loader failed to propagate live CSP nonce: got "${injectedNonce}"`,
+  );
+
+  // Tap bookmarklet a SECOND time -> must toggle drawer closed cleanly with 0 Trusted Types duplicate-policy errors
+  await page.evaluate((code) => {
+    const pol = window.trustedTypes
+      ? window.trustedTypes.createPolicy('bmk_eval_harness_2', { createScript: (s) => s })
+      : null;
+    (0, eval)(pol ? pol.createScript(code) : code);
+  }, loaderJs);
+  await page.waitForTimeout(150);
+  const closedAfterSecondTap = await page.evaluate(() => {
+    const backdrop = document.getElementById('gptb-host')?.shadowRoot?.querySelector('.gptb-backdrop');
+    return Boolean(backdrop && backdrop.hasAttribute('hidden'));
+  });
+  assert(closedAfterSecondTap, 'Second bookmarklet tap did not toggle drawer closed cleanly');
+  pass('Real dist/bookmarklet-loader.txt under live strict-dynamic + Trusted Types CSP', `nonce=${injectedNonce}, auto-open + repeat-toggle, 0 CSP violations`);
+
+  assert(errors.length === 0, `Trusted Types / strict-dynamic / IDB errors: ${errors.join('; ')}`);
   await context.close();
 }
 
 async function runRealChromiumMv3Extension() {
-  console.log('\n[Suite 4] REAL Unpacked Chromium MV3 Extension Load (`--load-extension`)');
+  console.log('\n[Suite 4] REAL Unpacked Chromium MV3 Extension Load (`--load-extension`) under live dual CSP');
   const extPath = path.join(DIST, 'extension-chromium');
   const userDataDir = fs.mkdtempSync(path.join('/tmp', 'gptb-mv3-profile-'));
   const context = await chromium.launchPersistentContext(userDataDir, {
@@ -673,9 +725,9 @@ async function runRealChromiumMv3Extension() {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': "require-trusted-types-for 'script';",
+          'Content-Security-Policy': LIVE_PHOTOS_CSP,
         },
-        body: `<!doctype html><html><head><script>
+        body: `<!doctype html><html><head><script nonce="${LIVE_PHOTOS_NONCE}">
           window.WIZ_global_data = { SNlM0e: 'mv3-at', FdrFJe: '42', cfb2h: 'bl-mv3', eptZe: '/', oPEP7c: 'mv3@example.com' };
         </script></head><body><div class="J3TAe"></div></body></html>`,
       });
@@ -697,7 +749,7 @@ async function runRealChromiumMv3Extension() {
     });
     assert(panelVisible, 'MV3 MAIN-world extension failed to open on gptb:toggle');
     assert(errors.length === 0, `MV3 extension errors: ${errors.join('; ')}`);
-    pass('Real Chromium MV3 Extension auto-injection in world=MAIN', '0 errors under strict Trusted Types CSP');
+    pass('Real Chromium MV3 Extension auto-injection in world=MAIN', '0 errors under live strict-dynamic + Trusted Types CSP');
   } finally {
     await context.close();
     fs.rmSync(userDataDir, { recursive: true, force: true });

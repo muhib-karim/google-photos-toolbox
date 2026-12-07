@@ -15,7 +15,7 @@ Everything runs **100% locally in your browser** — no accounts, no external se
 | **Firefox Desktop & Firefox for Android (≥ 128)** | Violentmonkey / Tampermonkey *(or native `.xpi`)* | [`.user.js`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js) · [`firefox.xpi`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-firefox.xpi) |
 | **Android Kiwi, Quetta, Lemur, Mises, Edge Canary** | Native MV3 `.zip` Extension | [`chromium-mv3.zip`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-chromium-mv3.zip) |
 | **iPhone, iPad & Mac Safari** | **Userscripts** app *(free)* or **Stay** app | [`.user.js`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js) |
-| **Stock Mobile Chrome & Stock Mobile Safari** | 332-byte 1-Tap Bookmarklet *(zero extensions)* | [`bookmarklet-loader.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-loader.txt) |
+| **Stock Mobile Chrome & Stock Mobile Safari** | 432-byte 1-Tap Bookmarklet *(CSP Nonce + Trusted Types, zero extensions)* | [`bookmarklet-loader.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-loader.txt) |
 
 All release files and checksums live on [GitHub Releases](https://github.com/muhib-karim/google-photos-toolbox/releases/latest).
 
@@ -121,11 +121,11 @@ Works on **Kiwi Browser**, **Quetta**, **Lemur**, **Mises**, and **Edge Android 
 
 No extensions required — just a single bookmark.
 
-### Standard 332-Byte 1-Tap Loader (Recommended)
+### Standard 432-Byte 1-Tap Loader (Recommended — Live CSP Nonce + Trusted Types)
 
 1. Copy this entire single line (also available in [`bookmarklet-loader.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-loader.txt)):
    ```text
-   javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script');try{s.src=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
+   javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script'),n=[...document.scripts].find(x=>x.nonce)?.nonce;if(n)s.nonce=n;try{s.src=(window.__gptbTT||(window.__gptbTT=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}))).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
    ```
 2. Bookmark any page (such as `https://photos.google.com`), then **edit** that bookmark:
    - **Name:** `Photos Toolbox`

@@ -392,10 +392,25 @@ function buildUserscriptHeader() {
 // Main Build Pipeline
 // ---------------------------------------------------------------------------
 
+function removeStaleFiles(dir, staleNames) {
+  for (const name of staleNames) {
+    fs.rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+function mirrorStagingToDir(stageDir, targetDir, staleNames = []) {
+  ensureDir(targetDir);
+  removeStaleFiles(targetDir, staleNames);
+  for (const file of walkFiles(stageDir)) {
+    copyFileAtomic(file.fullPath, path.join(targetDir, file.rel));
+  }
+}
+
 async function main() {
   const startedAt = Date.now();
   ensureDir(DIST);
   ensureDir(DOCS);
+  const runTag = `${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
 
   // 1. Universal Userscript
   const userscriptPath = path.join(DIST, 'google-photos-toolbox.user.js');
@@ -407,38 +422,49 @@ async function main() {
 
   // 2. Chromium MV3 Extension (Desktop Chrome/Edge/Brave/Arc/Vivaldi + Android Kiwi/Quetta/Lemur/Mises)
   const chromiumDir = path.join(DIST, 'extension-chromium');
+  const chromiumStage = path.join(DIST, `.tmp-stage-chromium-${runTag}`);
   const chromiumSrc = path.join(ROOT, 'src/platforms/extension-chromium');
-  ensureDir(chromiumDir);
-  copyManifestWithVersion(
-    path.join(chromiumSrc, 'manifest.json'),
-    path.join(chromiumDir, 'manifest.json'),
-  );
-  copyExtensionPopup(chromiumDir, 'Chromium MV3');
-  writeIcons(path.join(chromiumDir, 'icons'));
-  await bundleIife(
-    path.join(ROOT, 'src/platforms/entry-extension.ts'),
-    path.join(chromiumDir, 'content-main.js'),
-  );
   const chromiumZipPath = path.join(DIST, 'google-photos-toolbox-chromium-mv3.zip');
-  createZipArchive(chromiumDir, chromiumZipPath);
+  try {
+    ensureDir(chromiumStage);
+    copyManifestWithVersion(
+      path.join(chromiumSrc, 'manifest.json'),
+      path.join(chromiumStage, 'manifest.json'),
+    );
+    copyExtensionPopup(chromiumStage, 'Chromium MV3');
+    writeIcons(path.join(chromiumStage, 'icons'));
+    await bundleIife(
+      path.join(ROOT, 'src/platforms/entry-extension.ts'),
+      path.join(chromiumStage, 'content-main.js'),
+    );
+    createZipArchive(chromiumStage, chromiumZipPath);
+    mirrorStagingToDir(chromiumStage, chromiumDir);
+  } finally {
+    fs.rmSync(chromiumStage, { recursive: true, force: true });
+  }
 
-  // 3. Firefox Desktop + Firefox for Android WebExtension
+  // 3. Firefox Desktop + Firefox for Android WebExtension (native MV3 world: "MAIN" on Firefox >= 128)
   const firefoxDir = path.join(DIST, 'extension-firefox');
+  const firefoxStage = path.join(DIST, `.tmp-stage-firefox-${runTag}`);
   const firefoxSrc = path.join(ROOT, 'src/platforms/extension-firefox');
-  ensureDir(firefoxDir);
-  copyManifestWithVersion(
-    path.join(firefoxSrc, 'manifest.json'),
-    path.join(firefoxDir, 'manifest.json'),
-  );
-  copyFileAtomic(path.join(firefoxSrc, 'bridge.js'), path.join(firefoxDir, 'bridge.js'));
-  copyExtensionPopup(firefoxDir, 'Firefox WebExtension', 'Firefox Desktop &amp; Android');
-  writeIcons(path.join(firefoxDir, 'icons'));
-  await bundleIife(
-    path.join(ROOT, 'src/platforms/entry-extension.ts'),
-    path.join(firefoxDir, 'page-bundle.js'),
-  );
   const firefoxXpiPath = path.join(DIST, 'google-photos-toolbox-firefox.xpi');
-  createZipArchive(firefoxDir, firefoxXpiPath);
+  try {
+    ensureDir(firefoxStage);
+    copyManifestWithVersion(
+      path.join(firefoxSrc, 'manifest.json'),
+      path.join(firefoxStage, 'manifest.json'),
+    );
+    copyExtensionPopup(firefoxStage, 'Firefox WebExtension', 'Firefox Desktop &amp; Android');
+    writeIcons(path.join(firefoxStage, 'icons'));
+    await bundleIife(
+      path.join(ROOT, 'src/platforms/entry-extension.ts'),
+      path.join(firefoxStage, 'content-main.js'),
+    );
+    createZipArchive(firefoxStage, firefoxXpiPath);
+    mirrorStagingToDir(firefoxStage, firefoxDir, ['bridge.js', 'page-bundle.js']);
+  } finally {
+    fs.rmSync(firefoxStage, { recursive: true, force: true });
+  }
 
   // 4. Bookmarklet (stock Mobile Chrome & Mobile Safari)
   const bookmarkletJsPath = path.join(DIST, 'bookmarklet.js');
@@ -453,10 +479,12 @@ async function main() {
   const bookmarkletInlinePath = path.join(DIST, 'bookmarklet-inline.txt');
   writeFileAtomic(bookmarkletInlinePath, bookmarkletInline);
 
+  // Nonce + Trusted Types aware 1-tap loader (passes live photos.google.com strict-dynamic + TT CSP)
   const bookmarkletLoader =
     `javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));` +
-    `const u='${PAGES_URL}/bookmarklet.js',s=document.createElement('script');` +
-    `try{s.src=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}).createScriptURL(u)}catch{s.src=u}` +
+    `const u='${PAGES_URL}/bookmarklet.js',s=document.createElement('script'),` +
+    `n=[...document.scripts].find(x=>x.nonce)?.nonce;if(n)s.nonce=n;` +
+    `try{s.src=(window.__gptbTT||(window.__gptbTT=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}))).createScriptURL(u)}catch{s.src=u}` +
     `document.head.appendChild(s)})();`;
   const bookmarkletLoaderPath = path.join(DIST, 'bookmarklet-loader.txt');
   const bookmarkletTxtPath = path.join(DIST, 'bookmarklet.txt');
@@ -472,7 +500,7 @@ async function main() {
     userscriptPath,
     path.join(chromiumDir, 'content-main.js'),
     chromiumZipPath,
-    path.join(firefoxDir, 'page-bundle.js'),
+    path.join(firefoxDir, 'content-main.js'),
     firefoxXpiPath,
     bookmarkletJsPath,
     bookmarkletTxtPath,

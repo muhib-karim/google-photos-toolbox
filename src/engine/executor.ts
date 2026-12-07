@@ -16,6 +16,7 @@ import {
   type Source,
 } from '../types';
 import { parseDateFromFilename } from './date-parser';
+import { normalizeGeoCoordinates } from './geo';
 
 /**
  * Actions that do not mutate Google Photos state and therefore bypass
@@ -147,9 +148,9 @@ export function buildMetadataCsv(items: MediaItem[]): string {
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const coords = item.geoLocation?.coordinates;
-    const lat = Array.isArray(coords) && coords.length >= 2 ? coords[0] : '';
-    const lng = Array.isArray(coords) && coords.length >= 2 ? coords[1] : '';
+    const normalizedCoords = normalizeGeoCoordinates(item.geoLocation?.coordinates);
+    const lat = normalizedCoords ? normalizedCoords[0] : '';
+    const lng = normalizedCoords ? normalizedCoords[1] : '';
 
     const row = [
       item.mediaKey,

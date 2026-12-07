@@ -330,6 +330,7 @@ export class BatchExecuteTransport {
     const missingPayloadCounts = new Array<number>(chunk.length).fill(0);
     const lastErrors = new Array<Error | undefined>(chunk.length);
     let pendingIndices = chunk.map((_, idx) => idx);
+    let shouldDegradeToSingleRpc = false;
 
     for (let attempt = 1; attempt <= this.maxRetries && pendingIndices.length > 0; attempt++) {
       this.assertActive('Batch request', attempt > 1);
@@ -371,6 +372,21 @@ export class BatchExecuteTransport {
         // Fallback when a single-item batch receives a "generic" or untagged envelope.
         if (pendingIndices.length === 1 && !byTag.has('1') && envelopes.length === 1) {
           byTag.set('1', envelopes[0]!);
+        }
+
+        // If Google ignored numeric batch tags on a multi-call batch (e.g. returned only "generic"),
+        // degrade immediately to standard single-RPC requests instead of retrying an unsupported batch shape.
+        if (pendingIndices.length > 1) {
+          let matchedNumericTags = 0;
+          for (let pos = 0; pos < pendingIndices.length; pos++) {
+            if (byTag.has(String(pos + 1))) {
+              matchedNumericTags++;
+            }
+          }
+          if (matchedNumericTags === 0) {
+            shouldDegradeToSingleRpc = true;
+            break;
+          }
         }
 
         const nextPending: number[] = [];
@@ -424,6 +440,17 @@ export class BatchExecuteTransport {
           throw error;
         }
 
+        // If Google returns HTTP 400 to a multi-call multiplexed batch, degrade immediately
+        // to battle-tested individual single-RPC calls (exact GPTK wire format).
+        if (
+          error instanceof HttpStatusError &&
+          error.status === 400 &&
+          pendingIndices.length > 1
+        ) {
+          shouldDegradeToSingleRpc = true;
+          break;
+        }
+
         const err = this.recordTransportError(error);
         for (const origIdx of pendingIndices) {
           lastErrors[origIdx] = err;
@@ -434,6 +461,41 @@ export class BatchExecuteTransport {
 
       if (pendingIndices.length > 0) {
         await this.backoffIfNeeded('Batch request', attempt);
+      }
+    }
+
+    // Automatic single-RPC safety net: if a multi-call batch could not be fulfilled via
+    // multiplexing (HTTP 400, untagged envelopes, or unresolved multiplexed failures),
+    // send each remaining call individually using the canonical single-RPC wire format.
+    if (chunk.length > 1 && (shouldDegradeToSingleRpc || pendingIndices.length > 0)) {
+      const remaining = [...pendingIndices];
+      pendingIndices = [];
+      for (const origIdx of remaining) {
+        this.assertActive('Batch request', true);
+        const call = chunk[origIdx]!;
+        try {
+          const data = await this.request(call.rpcid, call.payload);
+          results[origIdx] = {
+            rpcid: call.rpcid,
+            ok: true,
+            data,
+          };
+        } catch (err) {
+          if (err instanceof TaskStoppedError) {
+            throw err;
+          }
+          results[origIdx] = {
+            rpcid: call.rpcid,
+            ok: false,
+            error:
+              err instanceof ApiRequestError
+                ? err
+                : new ApiRequestError(
+                    `${call.rpcid} request failed: ${err instanceof Error ? err.message : String(err)}`,
+                    { rpcid: call.rpcid, retryable: true }
+                  ),
+          };
+        }
       }
     }
 

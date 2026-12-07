@@ -796,7 +796,7 @@
         <a class="brand" href="#">
           <img src="./assets/brand/logo.svg" alt="Google Photos Toolbox" />
           <span>Google Photos Toolbox</span>
-          <span class="ver-pill">v2.0.0</span>
+          <span class="ver-pill">v2.0.1</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="#live-benchmark">Live Benchmark</a>
@@ -1377,13 +1377,13 @@
             <div class="tab-panel" id="tab-bookmarklet" role="tabpanel">
               <div class="install-grid">
                 <div class="install-card">
-                  <h3>1-Tap Compact Mobile Bookmarklet (&lt;350 bytes)</h3>
+                  <h3>1-Tap Compact Mobile Bookmarklet (432 bytes, CSP Nonce + Trusted Types)</h3>
                   <p style="color: var(--muted); font-size: 13.5px;">
-                    Zero extensions required. Fits comfortably inside stock Mobile Chrome and stock
-                    Mobile Safari bookmark URL limits and auto-opens the bottom sheet on tap!
+                    Zero extensions required. Copies the live Google Photos CSP nonce + cached Trusted Types policy,
+                    fits comfortably inside stock Mobile Chrome and Safari URL limits, and auto-opens the bottom sheet on tap!
                   </p>
                   <div class="code-box" id="bookmarklet-loader-code">
-                    javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script');try{s.src=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
+                    javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script'),n=[...document.scripts].find(x=>x.nonce)?.nonce;if(n)s.nonce=n;try{s.src=(window.__gptbTT||(window.__gptbTT=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}))).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
                   </div>
                   <div style="display: flex; flex-wrap: wrap; gap: 10px;">
                     <button id="copy-bookmarklet-btn" class="btn btn-primary btn-sm" type="button">
@@ -1495,11 +1495,11 @@
               <div>
                 <strong>ISTQB Verified &amp; Production Documentation</strong>
                 <div style="color: var(--muted); font-size: 13px;">
-                  212/212 Vitest tests (13 suites) · 61/61 real browser E2E checks (Chromium + CWS MV3, Firefox 135, WebKit 18.4) · 0 runtime dependencies
+                  216/216 Vitest tests (13 suites) · 61/61 real browser E2E checks (live Google Photos dual CSP on Chromium + MV3, Firefox 135, WebKit 18.4) · 0 runtime dependencies
                 </div>
               </div>
               <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest" target="_blank" rel="noopener">
-                Download v2.0.0 Artifacts
+                Download v2.0.1 Artifacts
               </a>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 10px;">

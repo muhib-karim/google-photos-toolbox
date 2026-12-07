@@ -41,6 +41,7 @@ export {
 } from './storage/delta-sync';
 
 // Engine: filters, date parser, similarity, recipes, executor, date restorer, core
+export { normalizeGeoCoordinates } from './engine/geo';
 export {
   compileFilterPredicate,
   filterMediaSinglePass,

@@ -1,11 +1,11 @@
 {
-  "version": "2.0.0",
-  "generatedAt": "2026-12-07T15:58:33.198Z",
+  "version": "2.0.1",
+  "generatedAt": "2026-12-07T20:41:09.736Z",
   "totalChecks": 61,
   "browsers": {
     "chromium": {
       "browser": "chromium",
-      "startedAt": "2026-12-07T15:57:27.499Z",
+      "startedAt": "2026-12-07T20:39:31.067Z",
       "checks": [
         {
           "name": "Showcase boot & 50k dataset hydration",
@@ -15,7 +15,7 @@
         {
           "name": "Live in-browser 50k benchmark",
           "status": "PASS",
-          "detail": "3.1× faster | MIH: 9.40ms vs Brute: 47.20ms (200 clusters, exact=true) | 5.0× faster"
+          "detail": "2.8× faster | MIH: 9.50ms vs Brute: 51.80ms (200 clusters, exact=true) | 7.1× faster"
         },
         {
           "name": "All 5 Desktop/Mobile install tabs interactive",
@@ -35,7 +35,7 @@
         {
           "name": "Smart Recipe & 50k Dry-Run Preview",
           "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 87.0ms"
+          "detail": "space-hogs -> 15,132 items (448 GB) in 44.0ms"
         },
         {
           "name": "Actions Canary + inline 2-step confirm",
@@ -45,7 +45,7 @@
         {
           "name": "Pro Tools: Migration Bridge (Immich export)",
           "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-155742.json50,000 assets · 20 albums"
+          "detail": "Exported google-photos-immich-manifest-20261207-203936.json50,000 assets · 20 albums"
         },
         {
           "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
@@ -88,14 +88,14 @@
           "detail": "390x793px"
         },
         {
-          "name": "Strict Trusted Types CSP + Real Browser IndexedDB write (5k)",
+          "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
           "status": "PASS",
-          "detail": "backend=indexeddb, 1005.4ms"
+          "detail": "backend=indexeddb, 1853.8ms"
         },
         {
           "name": "Real IndexedDB persistence across reload + local preview",
           "status": "PASS",
-          "detail": "1890 matched in 186.9ms"
+          "detail": "1890 matched in 190.5ms"
         },
         {
           "name": "Live SPA /lockedfolder detection",
@@ -103,128 +103,21 @@
           "detail": "Locked Folder source unlocked dynamically"
         },
         {
-          "name": "Bookmarklet auto-open under strict Trusted Types CSP",
+          "name": "Real dist/bookmarklet-loader.txt under live strict-dynamic + Trusted Types CSP",
           "status": "PASS",
-          "detail": "0 CSP violations"
+          "detail": "nonce=gptbLiveNonce2026, auto-open + repeat-toggle, 0 CSP violations"
         },
         {
           "name": "Real Chromium MV3 Extension auto-injection in world=MAIN",
           "status": "PASS",
-          "detail": "0 errors under strict Trusted Types CSP"
+          "detail": "0 errors under live strict-dynamic + Trusted Types CSP"
         }
       ],
-      "completedAt": "2026-12-07T15:57:56.377Z"
-    },
-    "webkit": {
-      "browser": "webkit",
-      "startedAt": "2026-12-07T15:39:51.642Z",
-      "checks": [
-        {
-          "name": "Showcase boot & 50k dataset hydration",
-          "status": "PASS",
-          "detail": "50,000 items ready (20 albums, 753.6 GB simulated)"
-        },
-        {
-          "name": "Live in-browser 50k benchmark",
-          "status": "PASS",
-          "detail": "1.8× faster | MIH: 16.00ms vs Brute: 117.00ms (200 clusters, exact=true) | 4.9× faster"
-        },
-        {
-          "name": "All 5 Desktop/Mobile install tabs interactive",
-          "status": "PASS",
-          "detail": "chromium-desktop, firefox, android-chromium, safari, bookmarklet"
-        },
-        {
-          "name": "Shadow DOM drawer open (Desktop 1440x900)",
-          "status": "PASS",
-          "detail": "rendered cleanly"
-        },
-        {
-          "name": "Desktop Dashboard Quota Forecast, Chart & Health Score",
-          "status": "PASS",
-          "detail": "76/100 · Grade C"
-        },
-        {
-          "name": "Smart Recipe & 50k Dry-Run Preview",
-          "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 71.0ms"
-        },
-        {
-          "name": "Actions Canary + inline 2-step confirm",
-          "status": "PASS",
-          "detail": "toNewAlbum (Canary) — CompletedMatched: 15132 · Applied: 1 · Failed: 0 · Skipped: 0 · 0.00s"
-        },
-        {
-          "name": "Pro Tools: Migration Bridge (Immich export)",
-          "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-154016.json50,000 assets · 20 albums"
-        },
-        {
-          "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
-          "status": "PASS",
-          "detail": "Takeout Apply (Canary) — CompleteDates applied: 1 (failed 0, skipped 7) · Descriptions app"
-        },
-        {
-          "name": "Pro Tools: Duplicate Merge (plan -> canary)",
-          "status": "PASS",
-          "detail": "Duplicate Merge (Canary) — CompleteClusters: 1/400 · Upgraded: 1 · Trashed: 0 · Spared: 1 "
-        },
-        {
-          "name": "Pro Tools: Shared Quota Audit",
-          "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned Consuming2,77342."
-        },
-        {
-          "name": "Date Restorer + Logs & Settings tabs",
-          "status": "PASS",
-          "detail": "mounted and switchable with zero errors"
-        },
-        {
-          "name": "Hosted Privacy Policy (/privacy.html)",
-          "status": "PASS",
-          "detail": "HTTP 200 · \"Privacy Policy\""
-        },
-        {
-          "name": "Mobile showcase layout zero horizontal overflow",
-          "status": "PASS",
-          "detail": "390px <= 390px"
-        },
-        {
-          "name": "Mobile Pro Tools: Shared Quota Audit",
-          "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned Consuming2,77342."
-        },
-        {
-          "name": "Mobile bottom sheet dimensions & Dry-Run preview",
-          "status": "PASS",
-          "detail": "390x793px"
-        },
-        {
-          "name": "Strict Trusted Types CSP + Real Browser IndexedDB write (5k)",
-          "status": "PASS",
-          "detail": "backend=indexeddb, 533.0ms"
-        },
-        {
-          "name": "Real IndexedDB persistence across reload + local preview",
-          "status": "PASS",
-          "detail": "1890 matched in 115.0ms"
-        },
-        {
-          "name": "Live SPA /lockedfolder detection",
-          "status": "PASS",
-          "detail": "Locked Folder source unlocked dynamically"
-        },
-        {
-          "name": "Bookmarklet auto-open under strict Trusted Types CSP",
-          "status": "PASS",
-          "detail": "0 CSP violations"
-        }
-      ],
-      "completedAt": "2026-12-07T15:40:33.871Z"
+      "completedAt": "2026-12-07T20:39:48.450Z"
     },
     "firefox": {
       "browser": "firefox",
-      "startedAt": "2026-12-07T15:43:38.900Z",
+      "startedAt": "2026-12-07T20:39:09.886Z",
       "checks": [
         {
           "name": "Showcase boot & 50k dataset hydration",
@@ -234,7 +127,7 @@
         {
           "name": "Live in-browser 50k benchmark",
           "status": "PASS",
-          "detail": "7.7× faster | MIH: 9.00ms vs Brute: 147.00ms (200 clusters, exact=true) | 6.5× faster"
+          "detail": "7.7× faster | MIH: 9.00ms vs Brute: 155.00ms (200 clusters, exact=true) | 9.0× faster"
         },
         {
           "name": "All 5 Desktop/Mobile install tabs interactive",
@@ -254,7 +147,7 @@
         {
           "name": "Smart Recipe & 50k Dry-Run Preview",
           "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 70.0ms"
+          "detail": "space-hogs -> 15,132 items (448 GB) in 33.0ms"
         },
         {
           "name": "Actions Canary + inline 2-step confirm",
@@ -264,7 +157,7 @@
         {
           "name": "Pro Tools: Migration Bridge (Immich export)",
           "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-154348.json50,000 assets · 20 albums"
+          "detail": "Exported google-photos-immich-manifest-20261207-203918.json50,000 assets · 20 albums"
         },
         {
           "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
@@ -279,7 +172,7 @@
         {
           "name": "Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned Consuming2,77342."
+          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
         },
         {
           "name": "Date Restorer + Logs & Settings tabs",
@@ -299,7 +192,7 @@
         {
           "name": "Mobile Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned Consuming2,77342."
+          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
         },
         {
           "name": "Mobile bottom sheet dimensions & Dry-Run preview",
@@ -307,14 +200,14 @@
           "detail": "390x793px"
         },
         {
-          "name": "Strict Trusted Types CSP + Real Browser IndexedDB write (5k)",
+          "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
           "status": "PASS",
-          "detail": "backend=indexeddb, 657.0ms"
+          "detail": "backend=indexeddb, 619.0ms"
         },
         {
           "name": "Real IndexedDB persistence across reload + local preview",
           "status": "PASS",
-          "detail": "1890 matched in 88.0ms"
+          "detail": "1890 matched in 95.0ms"
         },
         {
           "name": "Live SPA /lockedfolder detection",
@@ -322,12 +215,119 @@
           "detail": "Locked Folder source unlocked dynamically"
         },
         {
-          "name": "Bookmarklet auto-open under strict Trusted Types CSP",
+          "name": "Real dist/bookmarklet-loader.txt under live strict-dynamic + Trusted Types CSP",
           "status": "PASS",
-          "detail": "0 CSP violations"
+          "detail": "nonce=gptbLiveNonce2026, auto-open + repeat-toggle, 0 CSP violations"
         }
       ],
-      "completedAt": "2026-12-07T15:43:59.711Z"
+      "completedAt": "2026-12-07T20:39:29.444Z"
+    },
+    "webkit": {
+      "browser": "webkit",
+      "startedAt": "2026-12-07T20:39:48.837Z",
+      "checks": [
+        {
+          "name": "Showcase boot & 50k dataset hydration",
+          "status": "PASS",
+          "detail": "50,000 items ready (20 albums, 753.6 GB simulated)"
+        },
+        {
+          "name": "Live in-browser 50k benchmark",
+          "status": "PASS",
+          "detail": "2.3× faster | MIH: 42.00ms vs Brute: 218.00ms (200 clusters, exact=true) | 3.1× faster"
+        },
+        {
+          "name": "All 5 Desktop/Mobile install tabs interactive",
+          "status": "PASS",
+          "detail": "chromium-desktop, firefox, android-chromium, safari, bookmarklet"
+        },
+        {
+          "name": "Shadow DOM drawer open (Desktop 1440x900)",
+          "status": "PASS",
+          "detail": "rendered cleanly"
+        },
+        {
+          "name": "Desktop Dashboard Quota Forecast, Chart & Health Score",
+          "status": "PASS",
+          "detail": "76/100 · Grade C"
+        },
+        {
+          "name": "Smart Recipe & 50k Dry-Run Preview",
+          "status": "PASS",
+          "detail": "space-hogs -> 15,132 items (448 GB) in 103.0ms"
+        },
+        {
+          "name": "Actions Canary + inline 2-step confirm",
+          "status": "PASS",
+          "detail": "toNewAlbum (Canary) — CompletedMatched: 15132 · Applied: 1 · Failed: 0 · Skipped: 0 · 0.01s"
+        },
+        {
+          "name": "Pro Tools: Migration Bridge (Immich export)",
+          "status": "PASS",
+          "detail": "Exported google-photos-immich-manifest-20261207-204018.json50,000 assets · 20 albums"
+        },
+        {
+          "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
+          "status": "PASS",
+          "detail": "Takeout Apply (Canary) — CompleteDates applied: 1 (failed 0, skipped 7) · Descriptions app"
+        },
+        {
+          "name": "Pro Tools: Duplicate Merge (plan -> canary)",
+          "status": "PASS",
+          "detail": "Duplicate Merge (Canary) — CompleteClusters: 1/400 · Upgraded: 1 · Trashed: 0 · Spared: 1 "
+        },
+        {
+          "name": "Pro Tools: Shared Quota Audit",
+          "status": "PASS",
+          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+        },
+        {
+          "name": "Date Restorer + Logs & Settings tabs",
+          "status": "PASS",
+          "detail": "mounted and switchable with zero errors"
+        },
+        {
+          "name": "Hosted Privacy Policy (/privacy.html)",
+          "status": "PASS",
+          "detail": "HTTP 200 · \"Privacy Policy\""
+        },
+        {
+          "name": "Mobile showcase layout zero horizontal overflow",
+          "status": "PASS",
+          "detail": "390px <= 390px"
+        },
+        {
+          "name": "Mobile Pro Tools: Shared Quota Audit",
+          "status": "PASS",
+          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+        },
+        {
+          "name": "Mobile bottom sheet dimensions & Dry-Run preview",
+          "status": "PASS",
+          "detail": "390x793px"
+        },
+        {
+          "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
+          "status": "PASS",
+          "detail": "backend=indexeddb, 294.0ms"
+        },
+        {
+          "name": "Real IndexedDB persistence across reload + local preview",
+          "status": "PASS",
+          "detail": "1890 matched in 60.0ms"
+        },
+        {
+          "name": "Live SPA /lockedfolder detection",
+          "status": "PASS",
+          "detail": "Locked Folder source unlocked dynamically"
+        },
+        {
+          "name": "Real dist/bookmarklet-loader.txt under live strict-dynamic + Trusted Types CSP",
+          "status": "PASS",
+          "detail": "nonce=gptbLiveNonce2026, auto-open + repeat-toggle, 0 CSP violations"
+        }
+      ],
+      "completedAt": "2026-12-07T20:40:33.566Z"
     }
   }
 }

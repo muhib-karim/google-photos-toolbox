@@ -110,14 +110,14 @@ Read the plain-English **[Install Guide (`docs/INSTALL.md`)](docs/INSTALL.md)**,
 | **Firefox Desktop & Firefox for Android (≥ 128)** | Violentmonkey / Tampermonkey or Native WebExtension (`.xpi`) | [`.user.js`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js) · [`google-photos-toolbox-firefox.xpi`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-firefox.xpi) |
 | **Android Chromium (Kiwi, Quetta, Lemur, Mises, Edge Canary)** | Native Chromium MV3 Extension (load `.zip` directly in Extensions) | [`google-photos-toolbox-chromium-mv3.zip`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-chromium-mv3.zip) |
 | **iPhone, iPad & Mac Safari** | Free open-source **Userscripts** app or **Stay** app | [`google-photos-toolbox.user.js`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js) |
-| **Stock Mobile Chrome & Stock Mobile Safari** | Zero-extension 1-Tap Bookmarklet (332 B loader or self-contained inline) | [`bookmarklet-loader.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-loader.txt) · [`bookmarklet-inline.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-inline.txt) |
+| **Stock Mobile Chrome & Stock Mobile Safari** | Zero-extension 1-Tap Bookmarklet (432 B CSP-nonce loader or self-contained inline) | [`bookmarklet-loader.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-loader.txt) · [`bookmarklet-inline.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-inline.txt) |
 
 <details>
 <summary><strong>Quick 1-Tap Mobile Bookmarklet (Stock Chrome / Safari)</strong></summary>
 
 1. Create any bookmark on your phone and edit its URL to:
    ```text
-   javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script');try{s.src=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
+   javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script'),n=[...document.scripts].find(x=>x.nonce)?.nonce;if(n)s.nonce=n;try{s.src=(window.__gptbTT||(window.__gptbTT=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}))).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();
    ```
 2. Open `https://photos.google.com`, tap the address bar, type your bookmark name, and tap it — the bottom sheet opens immediately!
 3. If your browser blocks external bookmarklet script loads via strict CSP, copy [`bookmarklet-inline.txt`](https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-inline.txt) or use **Firefox for Android**, **Kiwi/Quetta**, or **Safari Userscripts**.
@@ -158,23 +158,23 @@ Run `pnpm bench` locally to regenerate [`benchmarks/results.json`](benchmarks/re
 
 ### ISTQB Verification & Multi-Engine Real Browser E2E (`docs/TEST_PLAN.md` · `benchmarks/e2e-verification.json`)
 
-Every release is verified to **ISTQB / ISO/IEC/IEEE 29119** standards (**212/212 Vitest tests across 13 suites** + **61/61 real browser Playwright assertions across all 3 engines** + independent adversarial security & visual QA audits):
+Every release is verified to **ISTQB / ISO/IEC/IEEE 29119** standards (**216/216 Vitest tests across 13 suites** + **61/61 real browser Playwright assertions across all 3 engines under live Google Photos `'strict-dynamic'` + Trusted Types CSP** + independent adversarial security & visual QA audits):
 
-| Real Browser Engine | Desktop 50k Sandbox, Forecast & 4 Pro Tools | Mobile Touch (`390×844`) + Shared Audit | Strict Trusted Types CSP + Real IDB Reload | Native Extension / SPA Lock / `/privacy.html` | Score |
+| Real Browser Engine | Desktop 50k Sandbox, Forecast & 4 Pro Tools | Mobile Touch (`390×844`) + Shared Audit | Live Dual CSP (`strict-dynamic` + TT) + Real IDB | Native Extension / Nonce Bookmarklet / `/privacy.html` | Score |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **Chromium 134** (Chrome/Edge/Brave/Kiwi) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (0 CSP violations) | ✅ Real `--load-extension` CWS MV3 `world: "MAIN"` | **21 / 21** |
-| **Firefox 135** (Desktop & Android ≥ 128) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (`88 ms` reload query) | ✅ SPA `/lockedfolder` + Userscript + `/privacy.html` | **20 / 20** |
-| **WebKit 18.4** (iOS/iPadOS/macOS Safari) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (`533 ms` 5k IDB write) | ✅ SPA `/lockedfolder` + Bookmarklet + `/privacy.html` | **20 / 20** |
+| **Chromium 134** (Chrome/Edge/Brave/Kiwi) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (0 CSP violations) | ✅ Real `--load-extension` CWS MV3 + Nonce Loader | **21 / 21** |
+| **Firefox 135** (Desktop & Android ≥ 128) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (0 CSP violations) | ✅ Native `world: "MAIN"` `.xpi` + Nonce Loader | **20 / 20** |
+| **WebKit 18.4** (iOS/iPadOS/macOS Safari) | ✅ PASS | ✅ PASS (`0px` overflow) | ✅ PASS (0 CSP violations) | ✅ SPA `/lockedfolder` + Nonce Loader + `/privacy.html` | **20 / 20** |
 
 ### Verified Artifact Weights (`pnpm build`)
 
 | Target | File | Raw Size | Gzipped / Archive |
 | --- | --- | ---: | ---: |
-| **Universal Userscript** | `dist/google-photos-toolbox.user.js` | 280.07 KB | **81.55 KB gzip** |
-| **Chromium MV3 Extension (CWS Ready)** | `dist/google-photos-toolbox-chromium-mv3.zip` | 93.00 KB | Complete `.zip` w/ 16/32/48/128 PNG icons |
-| **Firefox Desktop + Android** | `dist/google-photos-toolbox-firefox.xpi` | 93.64 KB | Complete `.xpi` w/ `gecko_android` |
-| **Stock Mobile Bookmarklet** | `dist/bookmarklet-loader.txt` | **0.32 KB** | 332 bytes (1-tap loader) |
-| **Live 50k Showcase Bundle** | `docs/demo-bundle.js` | 293.07 KB | **86.74 KB gzip** |
+| **Universal Userscript** | `dist/google-photos-toolbox.user.js` | 280.35 KB | **81.71 KB gzip** |
+| **Chromium MV3 Extension (CWS Ready)** | `dist/google-photos-toolbox-chromium-mv3.zip` | 93.16 KB | Complete `.zip` w/ 16/32/48/128 PNG icons |
+| **Firefox Desktop + Android (Native `MAIN`)** | `dist/google-photos-toolbox-firefox.xpi` | 93.19 KB | Complete `.xpi` w/ `gecko_android` ≥ 128 |
+| **Stock Mobile Bookmarklet** | `dist/bookmarklet-loader.txt` | **0.42 KB** | 432 bytes (CSP-nonce + Trusted Types loader) |
+| **Live 50k Showcase Bundle** | `docs/demo-bundle.js` | 293.35 KB | **86.88 KB gzip** |
 
 > **Honest Engineering Note:** Client-side filtering, IndexedDB local queries, MIH perceptual clustering, Quota Forecasting, Migration manifests, Takeout diffing, RingLog rendering, and HTTP multiplexing deliver real, reproducible 10×–3,300×+ gains. However, **cold first-time library ingestion** and **bulk server mutations** (trashing, archiving, timestamp writes) remain fundamentally bounded by Google Photos' own server processing time and per-account rate limits. Toolbox uses AIMD adaptive concurrency and jittered backoff to run right at Google's safe throughput ceiling without triggering 429 failures.
 

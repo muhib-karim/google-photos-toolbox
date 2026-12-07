@@ -472,8 +472,13 @@ export class ToolboxApp {
     this.installRouteObserver();
     this.refreshRouteState();
 
-    window.addEventListener('gptb:toggle', this.handleToggleEvent);
-    window.addEventListener('keydown', this.handleKeyDown);
+    this.boundEventWindows = Array.from(
+      new Set([getPageWindow(), window].filter((w): w is Window => Boolean(w)))
+    );
+    for (const win of this.boundEventWindows) {
+      win.addEventListener('gptb:toggle', this.handleToggleEvent);
+      win.addEventListener('keydown', this.handleKeyDown);
+    }
 
     this.unsubscribeLog = this.ringLog.subscribe((entries) => {
       this.renderLogEntries(entries);
@@ -589,8 +594,15 @@ export class ToolboxApp {
   }
 
   public destroy(): void {
-    window.removeEventListener('gptb:toggle', this.handleToggleEvent);
-    window.removeEventListener('keydown', this.handleKeyDown);
+    const eventWindows =
+      this.boundEventWindows.length > 0
+        ? this.boundEventWindows
+        : Array.from(new Set([getPageWindow(), window].filter((w): w is Window => Boolean(w))));
+    for (const win of eventWindows) {
+      win.removeEventListener('gptb:toggle', this.handleToggleEvent);
+      win.removeEventListener('keydown', this.handleKeyDown);
+    }
+    this.boundEventWindows = [];
     this.teardownRouteObserver();
 
     if (this.unsubscribeLog) {
@@ -2091,6 +2103,7 @@ export class ToolboxApp {
   }
 
   private routeTargetWindow: Window | null = null;
+  private boundEventWindows: Window[] = [];
 
   private installRouteObserver(): void {
     const targetWin = getPageWindow() ?? window;

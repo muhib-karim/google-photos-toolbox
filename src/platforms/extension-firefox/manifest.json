@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Google Photos Toolbox",
   "short_name": "Photos Toolbox",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "description": "Fast local indexer, bulk organizer, visual deduplicator, and date restorer for Google Photos on Firefox Desktop & Android.",
   "homepage_url": "https://muhib-karim.github.io/google-photos-toolbox/",
   "icons": {
@@ -22,7 +22,8 @@
     }
   },
   "permissions": [
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "https://photos.google.com/*"
@@ -33,20 +34,11 @@
         "https://photos.google.com/*"
       ],
       "js": [
-        "bridge.js"
+        "content-main.js"
       ],
+      "world": "MAIN",
       "run_at": "document_idle",
       "all_frames": false
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "page-bundle.js"
-      ],
-      "matches": [
-        "https://photos.google.com/*"
-      ]
     }
   ],
   "browser_specific_settings": {
