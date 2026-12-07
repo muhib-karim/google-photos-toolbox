@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Privacy Policy — Google Photos Toolbox</title>
+    <meta
+      name="description"
+      content="Privacy Policy for Google Photos Toolbox: 100% client-side, zero user data collection, zero analytics or telemetry, zero remote servers, local account-scoped IndexedDB (gptb_index_v1), and Chrome Web Store Limited Use compliance."
+    />
+    <meta name="theme-color" content="#0c0e14" />
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0c0e14;
+        --bg-elev: #111520;
+        --surface: #131722;
+        --surface-2: #1a2030;
+        --surface-3: #222a3d;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-strong: rgba(255, 255, 255, 0.17);
+        --text: #f3f5f9;
+        --muted: #98a2b8;
+        --soft: #6f7a92;
+        --accent: #4f8cff;
+        --accent-hover: #3b78f5;
+        --accent-soft: rgba(79, 140, 255, 0.14);
+        --success: #34d399;
+        --success-soft: rgba(52, 211, 153, 0.13);
+        --warn: #fbbf24;
+        --radius: 16px;
+        --radius-sm: 10px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        background:
+          radial-gradient(ellipse 80% 45% at 18% -10%, rgba(79, 140, 255, 0.18), transparent 62%),
+          radial-gradient(ellipse 65% 40% at 88% 8%, rgba(52, 211, 153, 0.12), transparent 60%),
+          var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 15px;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 0.9em;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 1px 6px;
+        color: #c7d9ff;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+
+      .nav {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        backdrop-filter: blur(14px);
+        background: rgba(12, 14, 20, 0.84);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .nav-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 62px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text);
+        font-weight: 700;
+        font-size: 15px;
+        letter-spacing: -0.01em;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        font-size: 13.5px;
+      }
+
+      .nav-links a {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .nav-links a:hover {
+        color: var(--text);
+        text-decoration: none;
+      }
+
+      .hero {
+        padding: 48px 0 28px;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: var(--success-soft);
+        border: 1px solid rgba(52, 211, 153, 0.32);
+        color: #6ee7b7;
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+
+      .eyebrow-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--success);
+        box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: clamp(28px, 4vw, 40px);
+        line-height: 1.15;
+        letter-spacing: -0.025em;
+      }
+
+      .subtitle {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 16px;
+        max-width: 760px;
+      }
+
+      .meta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 20px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+
+      .meta-row strong {
+        color: var(--muted);
+      }
+
+      .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        margin: 26px 0 34px;
+      }
+
+      .summary-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 16px;
+      }
+
+      .summary-card strong {
+        display: block;
+        color: var(--text);
+        font-size: 14px;
+        margin-bottom: 6px;
+      }
+
+      .summary-card span {
+        display: block;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+
+      .policy-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 32px;
+        margin-bottom: 24px;
+      }
+
+      .policy-section + .policy-section {
+        margin-top: 32px;
+        padding-top: 28px;
+        border-top: 1px solid var(--border);
+      }
+
+      h2 {
+        margin: 0 0 12px;
+        font-size: 20px;
+        line-height: 1.3;
+        letter-spacing: -0.015em;
+        color: var(--text);
+      }
+
+      p {
+        margin: 0 0 12px;
+        color: #d7deec;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      ul,
+      ol {
+        margin: 8px 0 14px;
+        padding-left: 22px;
+        color: #d7deec;
+      }
+
+      li {
+        margin-bottom: 8px;
+      }
+
+      li strong {
+        color: var(--text);
+      }
+
+      .callout {
+        background: linear-gradient(135deg, rgba(79, 140, 255, 0.11), rgba(52, 211, 153, 0.08));
+        border: 1px solid rgba(79, 140, 255, 0.3);
+        border-radius: var(--radius-sm);
+        padding: 16px 18px;
+        margin: 14px 0 16px;
+      }
+
+      .callout-title {
+        font-weight: 700;
+        color: #93c5fd;
+        font-size: 14px;
+        margin-bottom: 6px;
+      }
+
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 14px 0 16px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      th {
+        background: var(--surface-2);
+        color: var(--text);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      td {
+        color: #d7deec;
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        padding: 28px 0 42px;
+        margin-top: 24px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      @media (max-width: 820px) {
+        .summary-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .policy-card {
+          padding: 22px 18px;
+        }
+      }
+
+      @media (max-width: 540px) {
+        .summary-grid {
+          grid-template-columns: 1fr;
+        }
+        .nav-links {
+          gap: 12px;
+          font-size: 12.5px;
+        }
+        .hero {
+          padding: 32px 0 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <img src="./assets/brand/logo.svg" alt="Google Photos Toolbox" />
+          <span>Google Photos Toolbox</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="./">Home &amp; 50k Demo</a>
+          <a href="./#install">Install</a>
+          <a href="https://github.com/muhib-karim/google-photos-toolbox" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/muhib-karim/google-photos-toolbox/issues" target="_blank" rel="noopener">Support</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          100% Client-Side · Zero Telemetry · Chrome Web Store Limited Use Compliant
+        </div>
+        <h1>Privacy Policy</h1>
+        <p class="subtitle">
+          Google Photos Toolbox runs entirely inside your browser with zero developer servers, zero
+          analytics, zero third-party data sharing, and zero sale of user data.
+        </p>
+        <div class="meta-row">
+          <span><strong>Last updated:</strong> 2026-04-01</span>
+          <span><strong>Applies to:</strong> Chrome Web Store MV3 Extension, Firefox AMO WebExtension (Desktop &amp; Android), Userscript &amp; Web Sandbox</span>
+        </div>
+
+        <div class="summary-grid" aria-label="Privacy Guarantees">
+          <div class="summary-card">
+            <strong>Zero Data Collection</strong>
+            <span>No personal data, photos, filenames, cookies, tokens, or browsing history are ever collected or sent off-device.</span>
+          </div>
+          <div class="summary-card">
+            <strong>Zero Servers &amp; Telemetry</strong>
+            <span>No analytics, crash reporters, remote scripts, or backend APIs exist anywhere in the extension.</span>
+          </div>
+          <div class="summary-card">
+            <strong>Local IndexedDB Only</strong>
+            <span>Library index (<code>gptb_index_v1</code>) is isolated per Google account in your browser and clearable in 1 click.</span>
+          </div>
+          <div class="summary-card">
+            <strong>Strict Single-Origin Scope</strong>
+            <span>Runs strictly on <code>https://photos.google.com/*</code> using your own authenticated browser session.</span>
+          </div>
+        </div>
+      </section>
+
+      <article class="policy-card">
+        <section class="policy-section" id="no-collection">
+          <h2>1. Zero User Data Collection &amp; Zero Third-Party Sharing</h2>
+          <p>
+            Google Photos Toolbox does <strong>not</strong> collect, store remotely, share, rent, or
+            sell any user data. Specifically, the extension never transmits any of the following off
+            your device:
+          </p>
+          <ul>
+            <li>
+              <strong>Personally Identifiable Information (PII):</strong> Names, email addresses,
+              account IDs, or profile details. Your active Google account email is read transiently
+              in-page solely to partition local IndexedDB cache keys and guard against cross-account
+              date-restoration mismatches.
+            </li>
+            <li>
+              <strong>Photos, Videos &amp; Metadata:</strong> Media contents, filenames, albums,
+              EXIF timestamps, GPS coordinates, or perceptual image hashes never leave your browser.
+            </li>
+            <li>
+              <strong>Authentication &amp; Session Credentials:</strong> Cookies and in-page
+              <code>WIZ_global_data</code> session tokens are never stored externally or transmitted
+              to any third-party host.
+            </li>
+            <li>
+              <strong>Analytics, Telemetry &amp; Browsing History:</strong> Zero analytics scripts,
+              crash reports, IP logs, or activity tracking across any website.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section" id="scope">
+          <h2>2. Strictly Scoped Operation on <code>https://photos.google.com/*</code></h2>
+          <p>
+            Google Photos Toolbox only activates on <strong><code>https://photos.google.com/*</code></strong>
+            and operates exclusively using your own authenticated Google Photos browser session:
+          </p>
+          <ul>
+            <li>
+              <strong>Same-Origin Google Photos RPCs Only:</strong> Every library sync, filter
+              preview, album action, or timestamp fix communicates directly between your browser tab
+              and <code>https://photos.google.com/_/PhotosUi/data/batchexecute</code> with
+              <code>credentials: 'include'</code>.
+            </li>
+            <li>
+              <strong>On-Device Visual Deduplication:</strong> When you run visual deduplication,
+              thumbnails already served by Google's CDN (<code>lh3.googleusercontent.com</code>) are
+              hashed locally on an offscreen browser canvas into compact 64-bit perceptual dHashes.
+            </li>
+            <li>
+              <strong>Local Date Restorer Imports:</strong> Any <code>gptk-date-restorer</code> JSON
+              file you select is parsed 100% locally in browser memory, verified against your active
+              Google account, and sent solely as user-confirmed same-origin timestamp RPCs to Google
+              Photos.
+            </li>
+            <li>
+              <strong>Interactive Web Demo:</strong> The showcase hosted at
+              <a href="https://muhib-karim.github.io/google-photos-toolbox/">muhib-karim.github.io/google-photos-toolbox</a>
+              operates solely on synthetic in-memory sample data with zero network calls.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section" id="local-storage">
+          <h2>3. Local Browser IndexedDB Storage (<code>gptb_index_v1</code>)</h2>
+          <p>
+            To deliver millisecond filtering and resumable bulk operations on large libraries without
+            repeatedly re-fetching your entire timeline, Toolbox maintains a strictly local browser
+            cache in origin-scoped <code>IndexedDB</code> named <strong><code>gptb_index_v1</code></strong>
+            under <code>https://photos.google.com</code>.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Object Store</th>
+                  <th>Stored Locally</th>
+                  <th>Account Isolation</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>media</code></td>
+                  <td>Media metadata (timestamps, dimensions, byte sizes, quota status, album links)</td>
+                  <td>Keyed per Google account (<code>${account}::${key}</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>albums</code></td>
+                  <td>Album titles and item counts for local filtering and Album Picker</td>
+                  <td>Keyed per Google account</td>
+                </tr>
+                <tr>
+                  <td><code>hashes</code></td>
+                  <td>Locally computed 64-bit perceptual dHashes for exact &amp; visual deduplication</td>
+                  <td>Keyed per Google account</td>
+                </tr>
+                <tr>
+                  <td><code>checkpoints</code></td>
+                  <td>Completed and failed item keys for resumable bulk actions and Date Restorer jobs</td>
+                  <td>Keyed per Google account</td>
+                </tr>
+                <tr>
+                  <td><code>meta</code></td>
+                  <td>Delta sync cursor and local index schema metadata</td>
+                  <td>Keyed per Google account</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <strong>Account Isolation &amp; 1-Click Deletion:</strong> Multi-account profiles
+            (<code>/u/0/</code>, <code>/u/1/</code>) are strictly isolated via the
+            <code>by_account</code> index so accounts never mix. You can wipe the local cache in
+            <strong>1 click</strong> inside the Toolbox UI (<strong>Clear Cache</strong>), clear
+            site data for <code>photos.google.com</code> in your browser settings, or run
+            <code>indexedDB.deleteDatabase('gptb_index_v1')</code> in DevTools.
+          </p>
+        </section>
+
+        <section class="policy-section" id="permissions">
+          <h2>4. Least-Privilege Browser Permissions</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Permission</th>
+                  <th>Browsers</th>
+                  <th>Strict Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>activeTab</code></td>
+                  <td>Chromium &amp; Firefox</td>
+                  <td>Checks whether the active tab is <code>photos.google.com</code> when you click the toolbar popup icon.</td>
+                </tr>
+                <tr>
+                  <td><code>scripting</code></td>
+                  <td>Chromium MV3</td>
+                  <td>Dispatches a local <code>gptb:toggle</code> event to the bundled <code>MAIN</code>-world script when toggling from the popup.</td>
+                </tr>
+                <tr>
+                  <td><code>https://photos.google.com/*</code></td>
+                  <td>Chromium &amp; Firefox</td>
+                  <td>Restricts content-script injection and same-origin RPCs strictly to Google Photos.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Google Photos Toolbox deliberately omits broad permissions such as <code>tabs</code>,
+            <code>storage</code>, <code>&lt;all_urls&gt;</code>, <code>cookies</code>,
+            <code>webRequest</code>, and persistent background service workers.
+          </p>
+        </section>
+
+        <section class="policy-section" id="limited-use">
+          <h2>5. Chrome Web Store Limited Use Compliance</h2>
+          <div class="callout">
+            <div class="callout-title">Official Chrome Web Store User Data Policy &amp; Limited Use Statement</div>
+            <p>
+              Google Photos Toolbox's use of information accessed within your browser session on
+              <code>https://photos.google.com/*</code> adheres strictly to the
+              <a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq" target="_blank" rel="noopener">Chrome Web Store User Data Policy</a>,
+              including all <strong>Limited Use</strong> requirements.
+            </p>
+          </div>
+          <ul>
+            <li>We do <strong>not</strong> sell or transfer user data to third parties.</li>
+            <li>We do <strong>not</strong> use or transfer user data for purposes unrelated to the extension's single purpose of local Google Photos library management.</li>
+            <li>We do <strong>not</strong> use user data for personalized advertising, creditworthiness, lending determinations, or AI/ML model training.</li>
+            <li>No human ever reads user data because all data remains strictly inside your local browser.</li>
+          </ul>
+        </section>
+
+        <section class="policy-section" id="amo">
+          <h2>6. Firefox Add-ons (AMO) &amp; Zero Remote Code Guarantee</h2>
+          <p>
+            Both the Chromium MV3 package and the Firefox Desktop &amp; Android WebExtension
+            (<code>google-photos-toolbox@muhib-karim.dev</code>) bundle 100% of executable code at
+            build time from MIT-licensed first-party TypeScript source with zero runtime
+            dependencies. Neither extension loads remote code, evaluates dynamic strings
+            (<code>eval</code> / <code>new Function</code>), or injects untrusted HTML
+            (<code>innerHTML</code> / <code>outerHTML</code>).
+          </p>
+        </section>
+
+        <section class="policy-section" id="contact">
+          <h2>7. Policy Updates &amp; Contact</h2>
+          <p>
+            Google Photos Toolbox is an independent open-source project under the MIT License and is
+            not affiliated with or endorsed by Google LLC. Any changes to this Privacy Policy are
+            published transparently in our public Git history.
+          </p>
+          <ul>
+            <li>
+              <strong>Privacy Inquiries &amp; Issue Tracker:</strong>
+              <a href="https://github.com/muhib-karim/google-photos-toolbox/issues" target="_blank" rel="noopener">https://github.com/muhib-karim/google-photos-toolbox/issues</a>
+            </li>
+            <li>
+              <strong>Security Vulnerability Disclosures:</strong>
+              <a href="https://github.com/muhib-karim/google-photos-toolbox/security/advisories/new" target="_blank" rel="noopener">https://github.com/muhib-karim/google-photos-toolbox/security/advisories/new</a>
+            </li>
+            <li>
+              <strong>Source Code Repository:</strong>
+              <a href="https://github.com/muhib-karim/google-photos-toolbox" target="_blank" rel="noopener">https://github.com/muhib-karim/google-photos-toolbox</a>
+            </li>
+          </ul>
+        </section>
+      </article>
+    </main>
+
+    <footer>
+      <div class="container footer-inner">
+        <div>
+          <strong>Google Photos Toolbox</strong> · MIT License · Built by
+          <a href="https://github.com/muhib-karim" target="_blank" rel="noopener">Muhib Karim</a>
+        </div>
+        <div>
+          <a href="./">Back to Homepage &amp; 50k Demo</a> ·
+          <a href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/docs/PRIVACY_POLICY.md" target="_blank" rel="noopener">Markdown Source</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
