@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Google Photos Toolbox Logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1322"/>
+      <stop offset="100%" stop-color="#1d283f"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="rose" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#e11d48"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" stroke="#334155" stroke-width="2.5"/>
+  <!-- 4 vibrant aperture petals -->
+  <ellipse cx="64" cy="37" rx="19" ry="22" fill="url(#blue)"/>
+  <ellipse cx="91" cy="64" rx="22" ry="19" fill="url(#green)"/>
+  <ellipse cx="64" cy="91" rx="19" ry="22" fill="url(#amber)"/>
+  <ellipse cx="37" cy="64" rx="22" ry="19" fill="url(#rose)"/>
+  <!-- Inner dark lens hub -->
+  <circle cx="64" cy="64" r="19" fill="#0f172a"/>
+  <!-- Precision lens ring + speed bolt -->
+  <circle cx="64" cy="64" r="14.5" fill="none" stroke="#f8fafc" stroke-width="3.2"/>
+  <path d="M66.5 53.5 L57.5 65.5 H64 L61.5 74.5 L70.5 62.5 H64 Z" fill="#f8fafc"/>
+</svg>

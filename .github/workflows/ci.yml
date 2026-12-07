@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Test, Build & Benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run test suite
+        run: pnpm test
+
+      - name: Build all platform artifacts
+        run: pnpm build
+
+      - name: Verify all platform artifacts exist
+        run: |
+          test -s dist/google-photos-toolbox.user.js
+          test -s dist/google-photos-toolbox-chromium-mv3.zip
+          test -s dist/google-photos-toolbox-firefox.xpi
+          test -s dist/bookmarklet-loader.txt
+          test -s dist/bookmarklet-inline.txt
+          test -s dist/build-manifest.json
+          test -s docs/demo-bundle.js
+
+      - name: Run reproducible benchmarks
+        run: pnpm bench

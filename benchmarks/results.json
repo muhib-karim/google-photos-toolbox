@@ -1,0 +1,66 @@
+{
+  "generatedAt": "2026-12-07T13:13:08.410Z",
+  "environment": {
+    "node": "v24.22.1",
+    "platform": "linux",
+    "arch": "arm64",
+    "cpuModel": "unknown",
+    "cpuCount": 0
+  },
+  "benchmarks": [
+    {
+      "id": "repeat_filter_50k",
+      "name": "Repeat Filtered Query (50,000 items, 9 filters)",
+      "gptkValue": 8440.18,
+      "gptbValue": 17.85,
+      "unit": "ms",
+      "speedup": 472.8,
+      "note": "GPTK re-fetches 104 RPC waves @ 80ms RTT (8320ms) + filter; GPTB queries local IndexedDB index in RAM"
+    },
+    {
+      "id": "cpu_filter_50k",
+      "name": "Pure CPU Multi-Filter (50,000 items, 9 filters)",
+      "gptkValue": 120.18,
+      "gptbValue": 17.85,
+      "unit": "ms",
+      "speedup": 6.7,
+      "note": "Exact parity (1384 matched); zero intermediate array allocations"
+    },
+    {
+      "id": "mih_similarity_10k",
+      "name": "64-bit dHash Similarity Clustering (10,000 images, 0.95 threshold)",
+      "gptkValue": 1245.58,
+      "gptbValue": 86.83,
+      "unit": "ms",
+      "speedup": 14.3,
+      "note": "Exact parity (400 clusters); Uint32Array pigeonhole MIH vs O(n^2) scan"
+    },
+    {
+      "id": "album_ordering_1k",
+      "name": "Album Ordering HTTP Requests (QD9nKf, 1,000 items)",
+      "gptkValue": 1000,
+      "gptbValue": 2,
+      "unit": "HTTP requests",
+      "speedup": 500,
+      "note": "Batched 500-key QD9nKf chunks vs GPTK 1-item-per-request loop"
+    },
+    {
+      "id": "batchexecute_mux_1k",
+      "name": "Per-Item Metadata Ops HTTP Requests (1,000 items)",
+      "gptkValue": 2000,
+      "gptbValue": 100,
+      "unit": "HTTP requests",
+      "speedup": 20,
+      "note": "20x batchexecute RPC multiplexing vs 1 RPC per POST"
+    },
+    {
+      "id": "ring_log_10k",
+      "name": "UI Log Throughput (10,000 entries)",
+      "gptkValue": 5100.42,
+      "gptbValue": 15.17,
+      "unit": "ms",
+      "speedup": 336.2,
+      "note": "Capped 500 retained entries (rAF coalesced) vs 10000 unbounded DOM nodes"
+    }
+  ]
+}

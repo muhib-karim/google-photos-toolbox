@@ -1,0 +1,659 @@
+// @vitest-environment happy-dom
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ToolboxCore } from '../src/engine/core';
+import { setSessionOverride } from '../src/env/session';
+import {
+  DEFAULT_ENGINE_SETTINGS,
+  type ActionExecutionOptions,
+  type Album,
+  type DateRestorePayload,
+  type DateRestoreResult,
+  type DryRunPreview,
+  type EngineSettings,
+  type Filter,
+  type IndexStats,
+  type JobSummary,
+  type MediaItem,
+  type SimilarityCluster,
+  type Source,
+  type StorageAnalysis,
+} from '../src/types';
+import { ToolboxApp } from '../src/ui/app';
+import { AlbumPicker } from '../src/ui/components/album-picker';
+import { DateRestorerPanel } from '../src/ui/components/date-restorer-panel';
+import { PreviewGrid } from '../src/ui/components/preview-grid';
+import { clearChildren, el, formatBytes, formatDate, formatDuration, svgIcon } from '../src/ui/dom-helpers';
+import { RingLog } from '../src/ui/ring-log';
+
+function collectTsFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectTsFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function makeMediaItem(idx: number, overrides: Partial<MediaItem> = {}): MediaItem {
+  return {
+    mediaKey: `mk_${idx}`,
+    dedupKey: `dk_${idx}`,
+    timestamp: Date.UTC(2025, 0, 15, 10, idx % 60),
+    creationTimestamp: Date.UTC(2025, 0, 15, 10, idx % 60),
+    fileName: `IMG_${String(idx).padStart(4, '0')}.jpg`,
+    size: 2 * 1024 * 1024,
+    spaceTaken: 2 * 1024 * 1024,
+    takesUpSpace: true,
+    resWidth: 4032,
+    resHeight: 3024,
+    ...overrides,
+  };
+}
+
+function createMockCore(overrides: {
+  albums?: Album[];
+  previewResult?: DryRunPreview;
+  executeResult?: JobSummary;
+  analysis?: StorageAnalysis;
+  stats?: IndexStats;
+} = {}) {
+  let settings: EngineSettings = { ...DEFAULT_ENGINE_SETTINGS };
+
+  const albums: Album[] = overrides.albums ?? [
+    { mediaKey: 'alb_1', title: 'Vacation 2025', itemCount: 42, isShared: true },
+    { mediaKey: 'alb_2', title: 'Tax Receipts', itemCount: 15, isShared: false },
+    { mediaKey: 'alb_3', title: 'Family Trip', itemCount: 88, isShared: true },
+  ];
+
+  const bestItem = makeMediaItem(1, { fileName: 'IMG_BEST.jpg', size: 8_000_000, resWidth: 4032, resHeight: 3024 });
+  const dupItem = makeMediaItem(2, {
+    fileName: 'IMG_DUP.jpg',
+    size: 4_000_000,
+    resWidth: 2048,
+    resHeight: 1536,
+    isDuplicate: true,
+  });
+
+  const defaultCluster: SimilarityCluster = {
+    clusterId: 1,
+    best: bestItem,
+    duplicates: [dupItem],
+    all: [bestItem, dupItem],
+    reclaimableBytes: 4_000_000,
+  };
+
+  const defaultPreview: DryRunPreview = overrides.previewResult ?? {
+    source: 'library',
+    filterDescription: 'exact duplicates',
+    items: [bestItem, dupItem],
+    totalCount: 2,
+    totalBytes: 12_000_000,
+    consumingCount: 2,
+    consumingBytes: 12_000_000,
+    clusters: [defaultCluster],
+    elapsedMs: 4.2,
+    fromLocalIndex: true,
+  };
+
+  const defaultAnalysis: StorageAnalysis = overrides.analysis ?? {
+    totalItems: 250,
+    enrichedItems: 240,
+    totalSizeBytes: 1_500_000_000,
+    consumingCount: 200,
+    consumingBytes: 1_200_000_000,
+    nonConsumingCount: 50,
+    nonConsumingBytes: 300_000_000,
+    originalQualityCount: 180,
+    storageSaverCount: 70,
+    videoCount: 30,
+    videoBytes: 900_000_000,
+    imageCount: 220,
+    imageBytes: 600_000_000,
+    livePhotoCount: 12,
+    archivedCount: 18,
+    favoriteCount: 44,
+    topLargest: [bestItem, dupItem],
+    quota: {
+      totalUsed: 12_000_000_000,
+      totalAvailable: 15_000_000_000,
+      usedByGPhotos: 9_500_000_000,
+    },
+  };
+
+  const defaultStats: IndexStats = overrides.stats ?? {
+    account: 'tester@example.com',
+    mediaCount: 250,
+    enrichedCount: 240,
+    albumCount: albums.length,
+    hashCount: 120,
+    lastFullSyncAt: Date.UTC(2025, 1, 1, 12, 0),
+    lastDeltaSyncAt: Date.UTC(2025, 1, 2, 12, 0),
+    newestTimestamp: Date.UTC(2025, 1, 2, 11, 0),
+    oldestTimestamp: Date.UTC(2020, 0, 1, 0, 0),
+    storageBackend: 'indexeddb',
+  };
+
+  const mock = {
+    api: {
+      getItemInfo: vi.fn(async (mediaKey: string) => ({
+        mediaKey,
+        timestamp: Date.UTC(2023, 4, 1, 10, 0),
+      })),
+    },
+    store: {
+      getStats: vi.fn(async () => defaultStats),
+      clearAccount: vi.fn(async () => undefined),
+    },
+    dateRestorer: {
+      testOneItem: vi.fn(async (payload: DateRestorePayload, flipTimezone = false) => {
+        const row = payload.items[0];
+        const tz = flipTimezone ? -row[4] : row[4];
+        return {
+          row,
+          before: { mediaKey: row[1], timestamp: Date.UTC(2023, 0, 1, 0, 0) },
+          after: { mediaKey: row[1], timestamp: row[3] * 1000 },
+          sent: { dedupKey: row[0], timestampSec: row[3], timezoneSec: tz },
+        };
+      }),
+      runRestore: vi.fn(async (payload: DateRestorePayload): Promise<DateRestoreResult> => ({
+        total: payload.items.length,
+        applied: payload.items.length,
+        failed: 0,
+        skipped: 0,
+        stopped: false,
+        elapsedMs: 120,
+        cursorIndex: payload.items.length,
+      })),
+      resetCheckpoint: vi.fn(async () => undefined),
+    },
+    get settings(): EngineSettings {
+      return settings;
+    },
+    updateSettings: vi.fn((partial: Partial<EngineSettings>) => {
+      settings = { ...settings, ...partial };
+      return settings;
+    }),
+    isBusy: false,
+    isRunning: false,
+    stop: vi.fn(),
+    syncIndex: vi.fn(async () => defaultStats),
+    getAlbums: vi.fn(async () => albums),
+    getStorageAnalysis: vi.fn(async () => defaultAnalysis),
+    preview: vi.fn(async (_source: Source, _filter: Filter) => defaultPreview),
+    execute: vi.fn(async (opts: ActionExecutionOptions): Promise<JobSummary> => {
+      return (
+        overrides.executeResult ?? {
+          actionId: opts.actionId,
+          source: opts.source,
+          matchedCount: opts.preloadedItems?.length ?? 2,
+          appliedCount: opts.canaryOnly ? 1 : opts.preloadedItems?.length ?? 2,
+          failedCount: 0,
+          notProcessedCount: 0,
+          stopped: false,
+          canary: Boolean(opts.canaryOnly),
+          elapsedMs: 45,
+          failedKeys: [],
+          notProcessedKeys: [],
+        }
+      );
+    }),
+  };
+
+  return mock;
+}
+
+describe('Trusted Types & Static Security Source Guard (src/ui/)', () => {
+  it('contains ZERO forbidden raw HTML or default TrustedTypes policy patterns across all src/ui/ files', () => {
+    const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/ui');
+    const files = collectTsFiles(uiDir);
+    expect(files.length).toBeGreaterThanOrEqual(8);
+
+    const forbidden: Array<{ label: string; regex: RegExp }> = [
+      { label: 'innerHTML', regex: /\binnerHTML\b/ },
+      { label: 'outerHTML', regex: /\bouterHTML\b/ },
+      { label: 'insertAdjacentHTML', regex: /\binsertAdjacentHTML\b/ },
+      { label: "createPolicy('default'", regex: /createPolicy\s*\(\s*['"`]default['"`]/ },
+    ];
+
+    const violations: string[] = [];
+    for (const filePath of files) {
+      const source = fs.readFileSync(filePath, 'utf8');
+      for (const rule of forbidden) {
+        if (rule.regex.test(source)) {
+          violations.push(`${path.relative(uiDir, filePath)}: matched ${rule.label}`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+});
+
+describe('RingLog', () => {
+  it('handles 10,000 pushes within fixed capacity, exports valid JSONL, and coalesces listener notifications', async () => {
+    const log = new RingLog(2000);
+    const listener = vi.fn();
+    const unsub = log.subscribe(listener);
+
+    for (let i = 1; i <= 10_000; i += 1) {
+      log.push(i % 2 === 0 ? 'info' : 'debug', `Message #${i}`);
+    }
+
+    // Coalesced: not called synchronously per push
+    expect(listener).toHaveBeenCalledTimes(0);
+
+    // Capacity strictly enforced at 2000
+    expect(log.size).toBe(2000);
+    const entries = log.entries();
+    expect(entries).toHaveLength(2000);
+    expect(entries[0].id).toBe(8001);
+    expect(entries[0].message).toBe('Message #8001');
+    expect(entries[1999].id).toBe(10_000);
+    expect(entries[1999].message).toBe('Message #10000');
+
+    // Coalesces all 10,000 pushes into 1 notification flush
+    log.flushNow();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls[0][0]).toHaveLength(2000);
+
+    // Valid JSONL export
+    const jsonl = log.toJsonl();
+    const lines = jsonl.split('\n');
+    expect(lines).toHaveLength(2000);
+    const firstParsed = JSON.parse(lines[0]) as { id: number; level: string; message: string; ts: number };
+    expect(firstParsed.id).toBe(8001);
+    expect(firstParsed.message).toBe('Message #8001');
+    expect(typeof firstParsed.ts).toBe('number');
+
+    // Plain text export
+    expect(log.toPlainText()).toContain('[INFO] Message #10000');
+
+    // Clear resets buffer
+    log.clear();
+    log.flushNow();
+    expect(log.size).toBe(0);
+    expect(log.entries()).toEqual([]);
+
+    unsub();
+    log.dispose();
+  });
+});
+
+describe('dom-helpers', () => {
+  it('builds safe DOM nodes, SVG icons, and formats bytes/durations/dates', () => {
+    const container = el('div', { className: 'box', 'data-test': '1' }, el('span', undefined, 'Hello'), ' World');
+    expect(container.className).toBe('box');
+    expect(container.textContent).toBe('Hello World');
+
+    const icon = svgIcon('M0 0h24v24H0z', 20);
+    expect(icon.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(icon.querySelector('path')?.getAttribute('d')).toBe('M0 0h24v24H0z');
+
+    clearChildren(container);
+    expect(container.childNodes.length).toBe(0);
+
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1536)).toBe('1.50 KB');
+    expect(formatBytes(10 * 1024 * 1024)).toBe('10.0 MB');
+    expect(formatBytes(2 * 1024 * 1024 * 1024)).toBe('2.00 GB');
+    expect(formatBytes(undefined)).toBe('—');
+
+    expect(formatDuration(83_000)).toBe('1:23');
+    expect(formatDuration(8_000)).toBe('0:08');
+    expect(formatDuration(3_661_000)).toBe('1:01:01');
+    expect(formatDuration(undefined)).toBe('—');
+
+    expect(formatDate(Date.UTC(2025, 5, 15, 12, 30))).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(formatDate(undefined)).toBe('—');
+  });
+});
+
+describe('AlbumPicker', () => {
+  it('filters albums via live search and supports Shared / Non-Shared / All / Clear buttons', () => {
+    const onChange = vi.fn();
+    const onRefresh = vi.fn();
+    const picker = new AlbumPicker({ onChange, onRefresh });
+    picker.setAlbums([
+      { mediaKey: 'a1', title: 'Summer Vacation', itemCount: 10, isShared: true },
+      { mediaKey: 'a2', title: 'Private Docs', itemCount: 5, isShared: false },
+      { mediaKey: 'a3', title: 'Winter Trip', itemCount: 20, isShared: true },
+    ]);
+
+    expect(picker.element.querySelectorAll('[data-album-key]')).toHaveLength(3);
+
+    // Search filters visible items
+    const searchInput = picker.element.querySelector<HTMLInputElement>('[data-role="album-search"]')!;
+    searchInput.value = 'vacation';
+    searchInput.dispatchEvent(new Event('input'));
+    const visible = picker.element.querySelectorAll('[data-album-key]');
+    expect(visible).toHaveLength(1);
+    expect(visible[0].getAttribute('data-album-key')).toBe('a1');
+
+    // Clear search and test quick buttons
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input'));
+
+    picker.element.querySelector<HTMLButtonElement>('[data-album-action="shared"]')!.click();
+    expect(picker.getSelectedKeys()).toEqual(['a1', 'a3']);
+
+    picker.element.querySelector<HTMLButtonElement>('[data-album-action="non-shared"]')!.click();
+    expect(picker.getSelectedKeys()).toEqual(['a2']);
+
+    picker.element.querySelector<HTMLButtonElement>('[data-album-action="all"]')!.click();
+    expect(picker.getSelectedKeys().sort()).toEqual(['a1', 'a2', 'a3']);
+
+    picker.element.querySelector<HTMLButtonElement>('[data-album-action="clear"]')!.click();
+    expect(picker.getSelectedKeys()).toEqual([]);
+
+    picker.element.querySelector<HTMLButtonElement>('[data-album-action="refresh"]')!.click();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalled();
+  });
+});
+
+describe('PreviewGrid', () => {
+  it('paginates large result sets to 60 cards per page and renders cluster badges', () => {
+    const grid = new PreviewGrid({ pageSize: 60 });
+    const manyItems = Array.from({ length: 135 }, (_, idx) => makeMediaItem(idx + 1));
+
+    grid.setPreview({
+      source: 'library',
+      filterDescription: 'All items',
+      items: manyItems,
+      totalCount: 135,
+      totalBytes: 135 * 2_000_000,
+      consumingCount: 135,
+      consumingBytes: 135 * 2_000_000,
+      elapsedMs: 3.1,
+      fromLocalIndex: true,
+    });
+
+    expect(grid.element.querySelectorAll('.gptb-media-card')).toHaveLength(60);
+    expect(grid.getTotalPages()).toBe(3);
+
+    grid.element.querySelector<HTMLButtonElement>('[data-preview-action="next-page"]')!.click();
+    expect(grid.element.querySelectorAll('.gptb-media-card')).toHaveLength(60);
+
+    grid.element.querySelector<HTMLButtonElement>('[data-preview-action="next-page"]')!.click();
+    expect(grid.element.querySelectorAll('.gptb-media-card')).toHaveLength(15);
+
+    // Cluster rendering with KEEP BEST & DUPLICATE badges
+    const best = makeMediaItem(1, { fileName: 'BEST.jpg', size: 6_000_000 });
+    const dup = makeMediaItem(2, { fileName: 'DUP.jpg', size: 3_000_000, isDuplicate: true });
+    grid.setPreview({
+      source: 'library',
+      filterDescription: 'exact duplicates',
+      items: [best, dup],
+      totalCount: 2,
+      totalBytes: 9_000_000,
+      consumingCount: 2,
+      consumingBytes: 9_000_000,
+      clusters: [{ clusterId: 1, best, duplicates: [dup], all: [best, dup], reclaimableBytes: 3_000_000 }],
+      elapsedMs: 2.5,
+      fromLocalIndex: true,
+    });
+
+    expect(grid.element.querySelector('[data-badge="keep-best"]')?.textContent).toBe('KEEP BEST');
+    expect(grid.element.querySelector('[data-badge="duplicate"]')?.textContent).toBe('DUPLICATE');
+    expect(grid.element.querySelector('[data-role="reclaimable-bytes"]')?.textContent).toContain('Reclaimable:');
+    // Duplicates pre-selected by default, keeping best safe
+    expect(Array.from(grid.getSelectedKeys())).toEqual(['mk_2']);
+  });
+});
+
+describe('DateRestorerPanel', () => {
+  it('checks account match, runs 1-item Canary comparison, and uses inline 2-step Arm & Confirm', async () => {
+    const onTestCanary = vi.fn(async () => ({
+      fileName: 'IMG_2022.jpg',
+      mediaKey: 'mk_1',
+      beforeTimestampMs: Date.UTC(2024, 0, 1, 0, 0),
+      afterTimestampMs: Date.UTC(2022, 6, 4, 15, 30),
+      timezoneSec: -14400,
+      applied: true,
+    }));
+    const onRunRestore = vi.fn(async (): Promise<DateRestoreResult> => ({
+      total: 1,
+      applied: 1,
+      failed: 0,
+      skipped: 0,
+      stopped: false,
+      elapsedMs: 80,
+      cursorIndex: 1,
+    }));
+    const onStop = vi.fn();
+    const onResetCheckpoint = vi.fn();
+
+    const panel = new DateRestorerPanel({
+      getCurrentAccount: () => 'tester@example.com',
+      onTestCanary,
+      onRunRestore,
+      onStop,
+      onResetCheckpoint,
+    });
+
+    const payload: DateRestorePayload = {
+      targetAccount: 'tester@example.com',
+      items: [['dk_1', 'mk_1', 'IMG_2022.jpg', 1656948600, -14400]],
+    };
+    panel.loadPayload(payload, 'fixes.json');
+
+    expect(panel.element.querySelector('[data-role="account-match"]')?.getAttribute('data-match')).toBe('match');
+
+    // Run canary
+    panel.element.querySelector<HTMLButtonElement>('[data-dr-action="canary"]')!.click();
+    await vi.waitFor(() => {
+      expect(panel.element.querySelector('[data-role="canary-comparison"]')).not.toBeNull();
+    });
+    expect(onTestCanary).toHaveBeenCalledWith(payload, false);
+
+    // 2-step arm & confirm
+    panel.element.querySelector<HTMLButtonElement>('[data-dr-action="arm"]')!.click();
+    expect(panel.element.querySelector('[data-role="dr-confirm-banner"]')).not.toBeNull();
+    panel.element.querySelector<HTMLButtonElement>('[data-dr-action="confirm-run"]')!.click();
+    await vi.waitFor(() => {
+      expect(onRunRestore).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe('ToolboxApp Shadow DOM Integration', () => {
+  let app: ToolboxApp | null = null;
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    window.history.replaceState({}, '', '/');
+    setSessionOverride(null);
+  });
+
+  afterEach(() => {
+    app?.destroy();
+    app = null;
+    setSessionOverride(null);
+    vi.restoreAllMocks();
+  });
+
+  it('mounts into Shadow DOM, toggles via FAB and gptb:toggle event, and renders all 5 tabs', () => {
+    const navContainer = el('div', { className: 'J3TAe' });
+    document.body.appendChild(navContainer);
+
+    const core = createMockCore();
+    app = new ToolboxApp(core as unknown as ToolboxCore, { version: '1.2.3', buildTarget: 'userscript' });
+    app.mount();
+
+    const host = document.getElementById('gptb-host');
+    expect(host).not.toBeNull();
+    expect(app.shadowRoot).not.toBeNull();
+    expect(document.getElementById('gptb-nav-btn')).not.toBeNull();
+
+    const shadow = app.shadowRoot!;
+    const backdrop = shadow.querySelector<HTMLElement>('[data-role="backdrop"]')!;
+    const fab = shadow.querySelector<HTMLButtonElement>('#gptb-fab')!;
+
+    expect(backdrop.hidden).toBe(true);
+
+    // Toggle via FAB
+    fab.click();
+    expect(backdrop.hidden).toBe(false);
+
+    // Toggle closed via custom event
+    window.dispatchEvent(new CustomEvent('gptb:toggle'));
+    expect(backdrop.hidden).toBe(true);
+
+    // Toggle open via custom event
+    window.dispatchEvent(new CustomEvent('gptb:toggle'));
+    expect(backdrop.hidden).toBe(false);
+
+    // All 5 tabs rendered & switchable
+    const tabButtons = shadow.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(tabButtons).toHaveLength(5);
+    const tabIds = Array.from(tabButtons).map((b) => b.getAttribute('data-tab'));
+    expect(tabIds).toEqual(['dashboard', 'filter', 'actions', 'date-restorer', 'logs']);
+
+    for (const tabId of tabIds) {
+      shadow.querySelector<HTMLButtonElement>(`[data-tab="${tabId}"]`)!.click();
+      expect(shadow.querySelector<HTMLElement>(`[data-panel="${tabId}"]`)!.hidden).toBe(false);
+    }
+  });
+
+  it('switches sources, filters albums via AlbumPicker, runs Dry-Run preview with cluster badges, and executes inline 2-step confirmation without window.confirm', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    const core = createMockCore();
+    app = new ToolboxApp(core as unknown as ToolboxCore);
+    app.mount();
+    app.open();
+
+    const shadow = app.shadowRoot!;
+
+    // Go to Filter & Preview tab
+    shadow.querySelector<HTMLButtonElement>('[data-tab="filter"]')!.click();
+
+    // All 7 sources rendered
+    expect(shadow.querySelectorAll('[data-source]')).toHaveLength(7);
+
+    // Switch source to trash and verify hint on Actions tab
+    shadow.querySelector<HTMLButtonElement>('[data-source="trash"]')!.click();
+    expect(shadow.querySelector('[data-source="trash"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    // Switch back to library, load albums via AlbumPicker Refresh, and filter by title
+    shadow.querySelector<HTMLButtonElement>('[data-source="library"]')!.click();
+    const firstPicker = shadow.querySelector<HTMLElement>('[data-component="album-picker"]')!;
+    firstPicker.querySelector<HTMLButtonElement>('[data-album-action="refresh"]')!.click();
+
+    await vi.waitFor(() => {
+      expect(firstPicker.querySelectorAll('[data-album-key]')).toHaveLength(3);
+    });
+
+    const albumSearch = firstPicker.querySelector<HTMLInputElement>('[data-role="album-search"]')!;
+    albumSearch.value = 'Tax';
+    albumSearch.dispatchEvent(new Event('input'));
+    expect(firstPicker.querySelectorAll('[data-album-key]')).toHaveLength(1);
+    expect(firstPicker.querySelector('[data-album-key="alb_2"]')).not.toBeNull();
+
+    // Enter human-friendly size filter and check active badge & live description
+    const minSizeInput = shadow.querySelector<HTMLInputElement>('[data-filter="lowerBoundarySize"]')!;
+    minSizeInput.value = '10MB';
+    minSizeInput.dispatchEvent(new Event('input'));
+    expect(shadow.querySelector('[data-role="active-filter-count"]')?.textContent).toBe('1 active');
+    expect(shadow.querySelector('[data-role="live-filter-desc"]')?.textContent).toMatch(/size >= \d+(\.\d+)? MB/);
+
+    // Run Dry-Run Preview
+    shadow.querySelector<HTMLButtonElement>('[data-filter-action="preview"]')!.click();
+    await vi.waitFor(() => {
+      expect(core.preview).toHaveBeenCalledTimes(1);
+      expect(shadow.querySelector('[data-stat="matched-count"]')?.textContent).toBe('2');
+    });
+
+    expect(shadow.querySelector('[data-stat="timing-source"]')?.textContent).toContain('4.2ms from local index');
+    expect(shadow.querySelector('[data-badge="keep-best"]')?.textContent).toBe('KEEP BEST');
+    expect(shadow.querySelector('[data-badge="duplicate"]')?.textContent).toBe('DUPLICATE');
+
+    // Switch to Actions tab, verify all 17 actions, enable Canary, use inline 2-step Arm & Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-tab="actions"]')!.click();
+    expect(shadow.querySelectorAll('[data-action-id]')).toHaveLength(17);
+
+    shadow.querySelector<HTMLButtonElement>('[data-action-id="toTrash"]')!.click();
+    const canaryToggle = shadow.querySelector<HTMLInputElement>('[data-role="canary-toggle"]')!;
+    canaryToggle.checked = true;
+    canaryToggle.dispatchEvent(new Event('change'));
+
+    // Step 1: Arm
+    shadow.querySelector<HTMLButtonElement>('[data-action-ctrl="arm"]')!.click();
+    const confirmBanner = shadow.querySelector('[data-role="action-confirm-banner"]');
+    expect(confirmBanner).not.toBeNull();
+    expect(confirmBanner?.textContent).toContain('CANARY MODE ON');
+
+    // Step 2: Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-action-ctrl="confirm"]')!.click();
+    await vi.waitFor(() => {
+      expect(core.execute).toHaveBeenCalledTimes(1);
+    });
+
+    const execArgs = core.execute.mock.calls[0][0];
+    expect(execArgs.actionId).toBe('toTrash');
+    expect(execArgs.canaryOnly).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('detects live /lockedfolder SPA route changes and enables the Locked Folder source automatically', () => {
+    const core = createMockCore();
+    app = new ToolboxApp(core as unknown as ToolboxCore);
+    app.mount();
+    app.open();
+
+    const shadow = app.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('[data-tab="filter"]')!.click();
+
+    const lockedBtn = shadow.querySelector<HTMLButtonElement>('[data-source="lockedFolder"]')!;
+    expect(lockedBtn.disabled).toBe(true);
+    expect(lockedBtn.getAttribute('data-locked-folder-available')).toBe('false');
+
+    // Simulate SPA navigation to /lockedfolder
+    window.history.pushState({}, '', '/lockedfolder');
+    expect(lockedBtn.disabled).toBe(false);
+    expect(lockedBtn.getAttribute('data-locked-folder-available')).toBe('true');
+
+    // Clicking Locked Folder source succeeds while on /lockedfolder
+    lockedBtn.click();
+    expect(lockedBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Navigating away disables Locked Folder and falls back safely to Library
+    window.history.pushState({}, '', '/');
+    expect(lockedBtn.disabled).toBe(true);
+    expect(shadow.querySelector('[data-source="library"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('supports Smart Recipes click-to-filter and Logs & Settings management', () => {
+    const core = createMockCore();
+    app = new ToolboxApp(core as unknown as ToolboxCore);
+    app.mount();
+    app.open();
+
+    const shadow = app.shadowRoot!;
+
+    // Click first Smart Recipe on Dashboard -> switches to Filter & Preview with populated filter
+    const firstRecipe = shadow.querySelector<HTMLButtonElement>('[data-recipe-id]')!;
+    expect(firstRecipe).not.toBeNull();
+    firstRecipe.click();
+    expect(shadow.querySelector<HTMLElement>('[data-panel="filter"]')!.hidden).toBe(false);
+
+    // Switch to Logs & Settings tab and update settings
+    shadow.querySelector<HTMLButtonElement>('[data-tab="logs"]')!.click();
+    const batchInput = shadow.querySelector<HTMLInputElement>('[data-setting="multiplexBatchSize"]')!;
+    batchInput.value = '15';
+    shadow.querySelector<HTMLButtonElement>('[data-settings-action="save"]')!.click();
+    expect(core.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ multiplexBatchSize: 15 }));
+
+    // Destroy cleans up DOM cleanly
+    app.destroy();
+    expect(document.getElementById('gptb-host')).toBeNull();
+    app = null;
+  });
+});

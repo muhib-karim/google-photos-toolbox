@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "Google Photos Toolbox",
+  "short_name": "Photos Toolbox",
+  "version": "1.0.0",
+  "description": "Ultra-fast local indexer, bulk organizer, deduplicator, and date restorer for Google Photos on Firefox Desktop & Firefox for Android.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Google Photos Toolbox",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://photos.google.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://photos.google.com/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "page-bundle.js"
+      ],
+      "matches": [
+        "https://photos.google.com/*"
+      ]
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "google-photos-toolbox@muhib-karim.dev",
+      "strict_min_version": "128.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "128.0"
+    }
+  }
+}
