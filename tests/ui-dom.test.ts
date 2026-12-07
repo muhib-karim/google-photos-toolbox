@@ -12,20 +12,34 @@ import {
   type DateRestorePayload,
   type DateRestoreResult,
   type DryRunPreview,
+  type DuplicateMergeOptions,
+  type DuplicateMergePlan,
+  type DuplicateMergeResult,
   type EngineSettings,
   type Filter,
   type IndexStats,
   type JobSummary,
   type MediaItem,
+  type MigrationExportOptions,
+  type MigrationExportResult,
+  type MigrationPreflightReport,
+  type QuotaForecastReport,
+  type SharedQuotaAuditReport,
   type SimilarityCluster,
   type Source,
   type StorageAnalysis,
+  type TakeoutApplyOptions,
+  type TakeoutApplyResult,
+  type TakeoutReconcileOptions,
+  type TakeoutReconciliationReport,
 } from '../src/types';
 import { ToolboxApp } from '../src/ui/app';
 import { AlbumPicker } from '../src/ui/components/album-picker';
 import { DateRestorerPanel } from '../src/ui/components/date-restorer-panel';
 import { PreviewGrid } from '../src/ui/components/preview-grid';
-import { clearChildren, el, formatBytes, formatDate, formatDuration, svgIcon } from '../src/ui/dom-helpers';
+import { StorageDashboard } from '../src/ui/components/storage-dashboard';
+import { SMART_RECIPES } from '../src/engine/recipes';
+import { clearChildren, el, formatBytes, formatDate, formatDuration, svgEl, svgIcon } from '../src/ui/dom-helpers';
 import { RingLog } from '../src/ui/ring-log';
 
 function collectTsFiles(dir: string): string[] {
@@ -63,6 +77,7 @@ function createMockCore(overrides: {
   executeResult?: JobSummary;
   analysis?: StorageAnalysis;
   stats?: IndexStats;
+  forecast?: QuotaForecastReport;
 } = {}) {
   let settings: EngineSettings = { ...DEFAULT_ENGINE_SETTINGS };
 
@@ -79,6 +94,14 @@ function createMockCore(overrides: {
     resWidth: 2048,
     resHeight: 1536,
     isDuplicate: true,
+  });
+  const sharedHogItem = makeMediaItem(3, {
+    fileName: 'SHARED_HOG_4K.mp4',
+    size: 250_000_000,
+    spaceTaken: 250_000_000,
+    isOwned: false,
+    isOriginalQuality: true,
+    takesUpSpace: true,
   });
 
   const defaultCluster: SimilarityCluster = {
@@ -140,6 +163,201 @@ function createMockCore(overrides: {
     storageBackend: 'indexeddb',
   };
 
+  const defaultForecast: QuotaForecastReport = overrides.forecast ?? {
+    status: 'warning',
+    totalUsedBytes: 12_000_000_000,
+    totalAvailableBytes: 15_000_000_000,
+    remainingBytes: 3_000_000_000,
+    usedPercent: 80.0,
+    monthlyBurnBytes: 750_000_000,
+    allTimeMonthlyBytes: 500_000_000,
+    trendDirection: 'accelerating',
+    daysUntilFull: 122,
+    projectedFillDate: '2026-10-15',
+    monthlySeries: Array.from({ length: 12 }, (_, idx) => ({
+      month: `2025-${String(idx + 1).padStart(2, '0')}`,
+      bytes: (idx + 1) * 80_000_000,
+      itemCount: 15 + idx,
+      videoBytes: (idx + 1) * 50_000_000,
+      photoBytes: (idx + 1) * 30_000_000,
+    })),
+    recommendations: [
+      {
+        recipeId: 'space-hogs',
+        title: 'Space Hogs (>10 MB Consuming Quota)',
+        description: 'Large consuming files',
+        matchedCount: 14,
+        reclaimableBytes: 1_500_000_000,
+        extraRunwayMonths: 2.0,
+        priority: 'high',
+        suggestedAction: 'toNewAlbum',
+      },
+      {
+        recipeId: 'exact-duplicates',
+        title: 'Exact Duplicates',
+        description: 'Duplicate files',
+        matchedCount: 4,
+        reclaimableBytes: 300_000_000,
+        extraRunwayMonths: 0.4,
+        priority: 'medium',
+        suggestedAction: 'toTrash',
+      },
+    ],
+    healthScore: {
+      totalScore: 78,
+      grade: 'C',
+      dimensions: [
+        { id: 'quota-runway', label: 'Quota Runway', score: 12, maxScore: 20, status: 'warn', detail: '122 days runway' },
+        { id: 'duplicate-waste', label: 'Duplicate Waste', score: 16, maxScore: 20, status: 'good', detail: '4 duplicates' },
+        { id: 'metadata-gps', label: 'GPS & Metadata', score: 17, maxScore: 20, status: 'good', detail: '85% GPS' },
+        { id: 'upload-integrity', label: 'Upload Integrity', score: 19, maxScore: 20, status: 'good', detail: 'Clean uploads' },
+        { id: 'shared-hygiene', label: 'Shared & Partner Hygiene', score: 14, maxScore: 20, status: 'warn', detail: '18% shared quota' },
+      ],
+    },
+  };
+
+  const defaultPreflight: MigrationPreflightReport = {
+    totalItems: 250,
+    enrichedCount: 240,
+    enrichedPercent: 96,
+    withFileNameCount: 245,
+    withDescriptionCount: 140,
+    withGpsCount: 210,
+    withAlbumLinkCount: 180,
+    albumCount: albums.length,
+    warnings: ['10 items have not been enriched yet.'],
+  };
+
+  const defaultTakeoutReport: TakeoutReconciliationReport = {
+    format: 'exiftool-json',
+    totalInputEntries: 3,
+    mismatches: [
+      {
+        entry: {
+          fileName: 'IMG_BEST.jpg',
+          timestampMs: Date.UTC(2022, 6, 4, 15, 30),
+          timezoneOffsetSec: -14400,
+          description: 'Beach sunset',
+          sourceFormat: 'exiftool-json',
+        },
+        cloudItem: bestItem,
+        matchConfidence: 'exact-filename',
+        status: 'mismatch',
+        deltaSec: -79_000_000,
+        descriptionMissingInCloud: true,
+        gpsMissingInCloud: true,
+      },
+    ],
+    matched: [
+      {
+        entry: {
+          fileName: 'IMG_DUP.jpg',
+          timestampMs: dupItem.timestamp,
+          sourceFormat: 'exiftool-json',
+        },
+        cloudItem: dupItem,
+        matchConfidence: 'exact-filename',
+        status: 'matched',
+        deltaSec: 0,
+      },
+    ],
+    ambiguous: [],
+    unmatched: [
+      {
+        entry: {
+          fileName: 'MISSING_9999.jpg',
+          timestampMs: Date.UTC(2021, 0, 1),
+          sourceFormat: 'exiftool-json',
+        },
+        matchConfidence: 'none',
+        status: 'unmatched',
+        reason: 'No matching filename in local index',
+      },
+    ],
+    descriptionBackfillCandidates: [
+      {
+        entry: {
+          fileName: 'IMG_BEST.jpg',
+          timestampMs: Date.UTC(2022, 6, 4, 15, 30),
+          description: 'Beach sunset',
+          sourceFormat: 'exiftool-json',
+        },
+        cloudItem: bestItem,
+        matchConfidence: 'exact-filename',
+        status: 'mismatch',
+        descriptionMissingInCloud: true,
+      },
+    ],
+    gpsGapCount: 1,
+    dateRestorePayload: {
+      targetAccount: 'tester@example.com',
+      items: [['dk_1', 'mk_1', 'IMG_BEST.jpg', Math.floor(Date.UTC(2022, 6, 4, 15, 30) / 1000), -14400]],
+    },
+  };
+
+  const defaultMergePlan: DuplicateMergePlan = {
+    clusters: [
+      {
+        clusterId: 1,
+        winner: bestItem,
+        losers: [dupItem],
+        reclaimableBytes: 4_000_000,
+        plannedDescription: 'Sunset over the bay',
+        promoteFavorite: true,
+        missingAlbumKeys: ['alb_1'],
+        missingAlbumTitles: ['Vacation 2025'],
+        notes: ['Fill empty winner caption', 'Promote favorite', 'Add winner to Vacation 2025'],
+      },
+    ],
+    totalClusters: 1,
+    totalLosers: 1,
+    reclaimableBytes: 4_000_000,
+    descriptionsToMerge: 1,
+    favoritesToPromote: 1,
+    albumLinksToAdd: 1,
+    geoNotesCount: 0,
+    datesToInherit: 0,
+  };
+
+  const defaultSharedAudit: SharedQuotaAuditReport = {
+    totalLibraryConsumingBytes: 1_200_000_000,
+    sharedAlbumConsumingCount: 2,
+    sharedAlbumConsumingBytes: 258_000_000,
+    nonOwnedConsumingCount: 1,
+    nonOwnedConsumingBytes: 250_000_000,
+    partnerSharedConsumingCount: 0,
+    partnerSharedConsumingBytes: 0,
+    estimatedStorageSaverReclaimBytes: 150_000_000,
+    percentOfQuotaInShared: 21.5,
+    albums: [
+      {
+        albumKey: 'alb_1',
+        title: 'Vacation 2025',
+        isShared: true,
+        totalItems: 42,
+        consumingCount: 2,
+        consumingBytes: 258_000_000,
+        nonOwnedConsumingCount: 1,
+        nonOwnedConsumingBytes: 250_000_000,
+        originalQualityConsumingBytes: 250_000_000,
+        topOffenders: [sharedHogItem],
+      },
+      {
+        albumKey: 'alb_3',
+        title: 'Family Trip',
+        isShared: true,
+        totalItems: 88,
+        consumingCount: 1,
+        consumingBytes: 8_000_000,
+        nonOwnedConsumingCount: 0,
+        nonOwnedConsumingBytes: 0,
+        originalQualityConsumingBytes: 8_000_000,
+        topOffenders: [bestItem],
+      },
+    ],
+    invisibleHogItems: [sharedHogItem, bestItem],
+  };
+
   const mock = {
     api: {
       getItemInfo: vi.fn(async (mediaKey: string) => ({
@@ -186,6 +404,76 @@ function createMockCore(overrides: {
     syncIndex: vi.fn(async () => defaultStats),
     getAlbums: vi.fn(async () => albums),
     getStorageAnalysis: vi.fn(async () => defaultAnalysis),
+    getQuotaForecast: vi.fn(async () => defaultForecast),
+    getMigrationPreflight: vi.fn(async () => ({
+      preflight: defaultPreflight,
+      items: [bestItem, dupItem],
+      albums,
+    })),
+    exportMigration: vi.fn(
+      async (
+        opts: Omit<MigrationExportOptions, 'account'> & { includeAlbumMembership?: boolean }
+      ): Promise<MigrationExportResult & { immichSyncScript?: string }> => ({
+        format: opts.format,
+        fileName:
+          opts.format === 'immich'
+            ? 'gptb-immich-manifest.json'
+            : opts.format === 'photoprism-exiftool'
+              ? 'gptb-exiftool-sidecars.json'
+              : opts.format === 'portable-csv'
+                ? 'gptb-portable-index.csv'
+                : 'gptb-portable-index.json',
+        mimeType: opts.format === 'portable-csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8',
+        content: '{}',
+        assetCount: 250,
+        albumCount: albums.length,
+        preflight: defaultPreflight,
+        ...(opts.format === 'immich' ? { immichSyncScript: '// immich sync script\n' } : {}),
+      })
+    ),
+    reconcileTakeout: vi.fn(
+      async (_rawText: string, _opts?: TakeoutReconcileOptions) => ({
+        report: defaultTakeoutReport,
+        warnings: [],
+      })
+    ),
+    applyTakeoutReconciliation: vi.fn(
+      async (
+        report: TakeoutReconciliationReport,
+        opts?: TakeoutApplyOptions
+      ): Promise<TakeoutApplyResult> => ({
+        datesApplied: opts?.canaryOnly ? 1 : report.mismatches.length,
+        datesFailed: 0,
+        datesSkipped: 0,
+        descriptionsApplied: opts?.alsoBackfillDescriptions ? 1 : 0,
+        descriptionsFailed: 0,
+        stopped: false,
+        canary: Boolean(opts?.canaryOnly),
+        elapsedMs: 35,
+      })
+    ),
+    planDuplicateMerge: vi.fn(
+      async (_clusters?: readonly SimilarityCluster[], _opts?: DuplicateMergeOptions) => defaultMergePlan
+    ),
+    executeDuplicateMerge: vi.fn(
+      async (plan: DuplicateMergePlan, opts?: DuplicateMergeOptions): Promise<DuplicateMergeResult> => ({
+        plannedClusters: plan.totalClusters,
+        processedClusters: opts?.canaryOnly ? 1 : plan.totalClusters,
+        metadataUpgradedWinners: opts?.canaryOnly ? 1 : plan.totalClusters,
+        albumLinksAdded: 1,
+        favoritesPromoted: 1,
+        descriptionsUpdated: 1,
+        datesInherited: 0,
+        trashedLosers: opts?.trashLosers ? 1 : 0,
+        sparedLosers: opts?.trashLosers ? 0 : 1,
+        failedClusters: 0,
+        stopped: false,
+        canary: Boolean(opts?.canaryOnly),
+        elapsedMs: 42,
+        outcomes: [],
+      })
+    ),
+    auditSharedQuota: vi.fn(async () => defaultSharedAudit),
     preview: vi.fn(async (_source: Source, _filter: Filter) => defaultPreview),
     execute: vi.fn(async (opts: ActionExecutionOptions): Promise<JobSummary> => {
       return (
@@ -213,7 +501,8 @@ describe('Trusted Types & Static Security Source Guard (src/ui/)', () => {
   it('contains ZERO forbidden raw HTML or default TrustedTypes policy patterns across all src/ui/ files', () => {
     const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/ui');
     const files = collectTsFiles(uiDir);
-    expect(files.length).toBeGreaterThanOrEqual(8);
+    expect(files.length).toBeGreaterThanOrEqual(9);
+    expect(files.some((f) => f.endsWith(`${path.sep}pro-tools-panel.ts`))).toBe(true);
 
     const forbidden: Array<{ label: string; regex: RegExp }> = [
       { label: 'innerHTML', regex: /\binnerHTML\b/ },
@@ -295,6 +584,10 @@ describe('dom-helpers', () => {
     const icon = svgIcon('M0 0h24v24H0z', 20);
     expect(icon.namespaceURI).toBe('http://www.w3.org/2000/svg');
     expect(icon.querySelector('path')?.getAttribute('d')).toBe('M0 0h24v24H0z');
+
+    const rect = svgEl('rect', { x: 4, y: 8, width: 12, height: 24 });
+    expect(rect.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(rect.getAttribute('height')).toBe('24');
 
     clearChildren(container);
     expect(container.childNodes.length).toBe(0);
@@ -480,12 +773,12 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     vi.restoreAllMocks();
   });
 
-  it('mounts into Shadow DOM, toggles via FAB and gptb:toggle event, and renders all 5 tabs', () => {
+  it('mounts into Shadow DOM, toggles via FAB and gptb:toggle event, and renders all 6 tabs', () => {
     const navContainer = el('div', { className: 'J3TAe' });
     document.body.appendChild(navContainer);
 
     const core = createMockCore();
-    app = new ToolboxApp(core as unknown as ToolboxCore, { version: '1.2.3', buildTarget: 'userscript' });
+    app = new ToolboxApp(core as unknown as ToolboxCore, { version: '2.0.0', buildTarget: 'userscript' });
     app.mount();
 
     const host = document.getElementById('gptb-host');
@@ -511,11 +804,11 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     window.dispatchEvent(new CustomEvent('gptb:toggle'));
     expect(backdrop.hidden).toBe(false);
 
-    // All 5 tabs rendered & switchable
+    // All 6 tabs rendered & switchable
     const tabButtons = shadow.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    expect(tabButtons).toHaveLength(5);
+    expect(tabButtons).toHaveLength(6);
     const tabIds = Array.from(tabButtons).map((b) => b.getAttribute('data-tab'));
-    expect(tabIds).toEqual(['dashboard', 'filter', 'actions', 'date-restorer', 'logs']);
+    expect(tabIds).toEqual(['dashboard', 'filter', 'actions', 'pro', 'date-restorer', 'logs']);
 
     for (const tabId of tabIds) {
       shadow.querySelector<HTMLButtonElement>(`[data-tab="${tabId}"]`)!.click();
@@ -655,5 +948,233 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     app.destroy();
     expect(document.getElementById('gptb-host')).toBeNull();
     app = null;
+  });
+
+  it('renders Dashboard Quota Forecast card, pure-SVG 12-month bar chart, Health Score, and Smart Recipe runway badges', async () => {
+    const core = createMockCore();
+    app = new ToolboxApp(core as unknown as ToolboxCore);
+    app.mount();
+    app.open();
+
+    const shadow = app.shadowRoot!;
+
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="forecast-card"]')).not.toBeNull();
+    });
+
+    const forecastCard = shadow.querySelector<HTMLElement>('[data-role="forecast-card"]')!;
+    // Directly follows Quota Card
+    const quotaCard = shadow.querySelector<HTMLElement>('[data-role="quota-card"]')!;
+    expect(quotaCard.nextElementSibling).toBe(forecastCard);
+
+    expect(forecastCard.textContent).toContain('/mo');
+    expect(forecastCard.textContent).toContain('accelerating');
+    expect(forecastCard.textContent).toContain('2026-10-15');
+    expect(forecastCard.textContent).toContain('122 days');
+
+    const healthScore = forecastCard.querySelector<HTMLElement>('[data-role="health-score"]')!;
+    expect(healthScore.textContent).toContain('78/100 · Grade C');
+    expect(forecastCard.querySelectorAll('.gptb-health-row')).toHaveLength(5);
+
+    const chart = forecastCard.querySelector<SVGSVGElement>('[data-role="forecast-chart"]')!;
+    expect(chart.tagName.toLowerCase()).toBe('svg');
+    expect(chart.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(chart.querySelectorAll('rect')).toHaveLength(12);
+
+    // Smart Recipe button receives impact & runway badge
+    const spaceHogsBtn = shadow.querySelector<HTMLButtonElement>('[data-recipe-id="space-hogs"]')!;
+    expect(spaceHogsBtn.textContent).toContain('+2 mo');
+    expect(spaceHogsBtn.querySelector('[data-recipe-impact="space-hogs"]')).not.toBeNull();
+
+    // Direct StorageDashboard unit check for Quota Full & Healthy fallbacks
+    const dash = new StorageDashboard(SMART_RECIPES);
+    dash.update(null, null, {
+      ...(await core.getQuotaForecast()),
+      status: 'full',
+      daysUntilFull: 0,
+      projectedFillDate: null,
+    });
+    expect(dash.element.querySelector('[data-role="forecast-card"]')?.textContent).toContain('No Fill Date');
+    expect(dash.element.querySelector('[data-role="forecast-card"]')?.textContent).toContain('Quota Full');
+
+    dash.update(null, null, {
+      ...(await core.getQuotaForecast()),
+      status: 'healthy',
+      daysUntilFull: null,
+      projectedFillDate: null,
+    });
+    expect(dash.element.querySelector('[data-role="forecast-card"]')?.textContent).toContain('Healthy');
+  });
+
+  it('switches across all 4 Pro Tools sub-sections and executes Migration, Takeout, Duplicate Merge, and Shared Audit flows', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    const core = createMockCore();
+    const sampleTakeoutJson = JSON.stringify([
+      { SourceFile: 'IMG_BEST.jpg', DateTimeOriginal: '2022:07:04 15:30:00' },
+    ]);
+
+    app = new ToolboxApp(core as unknown as ToolboxCore, {
+      version: '2.0.0',
+      sampleTakeoutProvider: () => sampleTakeoutJson,
+    });
+    app.mount();
+    app.open();
+
+    const shadow = app.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('[data-tab="pro"]')!.click();
+    expect(shadow.querySelector<HTMLElement>('[data-panel="pro"]')!.hidden).toBe(false);
+
+    // Verify 4 sub-navigation pills
+    const subPills = Array.from(shadow.querySelectorAll<HTMLButtonElement>('[data-pro-section]')).map((b) =>
+      b.getAttribute('data-pro-section')
+    );
+    expect(subPills).toEqual(['migration', 'takeout', 'dedup-merge', 'shared-audit']);
+
+    // 1. Migration Bridge: Pre-Flight + Export Immich + Immich Script + ExifTool + CSV + JSON
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="migration-preflight"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-preflight-card"]')?.textContent).toContain('96% enriched');
+    });
+
+    const includeAlbumsCb = shadow.querySelector<HTMLInputElement>('[data-pro-opt="include-albums"]')!;
+    includeAlbumsCb.checked = true;
+    includeAlbumsCb.dispatchEvent(new Event('change'));
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="export-immich"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-result"]')?.textContent).toContain('gptb-immich-manifest.json');
+    });
+    expect(core.exportMigration).toHaveBeenCalledWith(
+      expect.objectContaining({ format: 'immich', includeAlbumMembership: true })
+    );
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="export-immich-script"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-result"]')?.textContent).toContain('-album-sync.mjs');
+    });
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="export-exiftool"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-result"]')?.textContent).toContain('gptb-exiftool-sidecars.json');
+    });
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="export-csv"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-result"]')?.textContent).toContain('gptb-portable-index.csv');
+    });
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="export-json"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="migration-result"]')?.textContent).toContain('gptb-portable-index.json');
+    });
+
+    // 2. Takeout Reconciliation: Load Sample -> Diff -> Canary -> 2-step Arm & Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="takeout"]')!.click();
+    const sampleBtn = shadow.querySelector<HTMLButtonElement>('[data-pro-action="takeout-sample"]')!;
+    expect(sampleBtn).not.toBeNull();
+    sampleBtn.click();
+
+    const takeoutText = shadow.querySelector<HTMLTextAreaElement>('[data-pro-input="takeout-text"]')!;
+    expect(takeoutText.value).toBe(sampleTakeoutJson);
+
+    const tolInput = shadow.querySelector<HTMLInputElement>('[data-pro-input="takeout-tolerance"]')!;
+    expect(tolInput.value).toBe('60');
+
+    const backfillCb = shadow.querySelector<HTMLInputElement>('[data-pro-opt="takeout-backfill-desc"]')!;
+    backfillCb.checked = true;
+    backfillCb.dispatchEvent(new Event('change'));
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="takeout-diff"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="takeout-diff-summary"]')).not.toBeNull();
+    });
+    const diffSummary = shadow.querySelector('[data-role="takeout-diff-summary"]')!;
+    expect(diffSummary.textContent).toContain('Mismatches');
+    expect(diffSummary.textContent).toContain('IMG_BEST.jpg');
+
+    // Canary apply
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="takeout-canary"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="takeout-result"]')?.textContent).toContain('Canary');
+    });
+    expect(core.applyTakeoutReconciliation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ canaryOnly: true, alsoBackfillDescriptions: true })
+    );
+
+    // Inline 2-step Arm -> Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="takeout-arm"]')!.click();
+    const takeoutConfirm = shadow.querySelector<HTMLButtonElement>('[data-pro-action="takeout-confirm"]')!;
+    expect(takeoutConfirm).not.toBeNull();
+    takeoutConfirm.click();
+    await vi.waitFor(() => {
+      const resultText = shadow.querySelector('[data-role="takeout-result"]')?.textContent ?? '';
+      expect(resultText).toContain('Complete');
+      expect(resultText).not.toContain('Canary');
+    });
+    expect(core.applyTakeoutReconciliation).toHaveBeenCalledTimes(2);
+
+    // 3. Duplicate Merge w/ Metadata Union: Plan -> Canary -> Arm & Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="dedup-merge"]')!.click();
+    const strategySelect = shadow.querySelector<HTMLSelectElement>('[data-pro-input="merge-strategy"]')!;
+    strategySelect.value = 'concat-unique';
+    strategySelect.dispatchEvent(new Event('change'));
+
+    const mergeTrashCb = shadow.querySelector<HTMLInputElement>('[data-pro-opt="merge-trash"]')!;
+    mergeTrashCb.checked = true;
+    mergeTrashCb.dispatchEvent(new Event('change'));
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="merge-plan"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="merge-plan-summary"]')).not.toBeNull();
+    });
+    const planSummary = shadow.querySelector('[data-role="merge-plan-summary"]')!;
+    expect(planSummary.textContent).toContain('Clusters');
+    expect(planSummary.textContent).toContain('IMG_BEST.jpg');
+
+    // Canary (1 Cluster)
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="merge-canary"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="merge-result"]')?.textContent).toContain('Canary');
+    });
+    expect(core.executeDuplicateMerge).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ canaryOnly: true, trashLosers: true })
+    );
+
+    // Inline 2-step Arm -> Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="merge-arm"]')!.click();
+    const mergeConfirm = shadow.querySelector<HTMLButtonElement>('[data-pro-action="merge-confirm"]')!;
+    expect(mergeConfirm).not.toBeNull();
+    mergeConfirm.click();
+    await vi.waitFor(() => {
+      const resultText = shadow.querySelector('[data-role="merge-result"]')?.textContent ?? '';
+      expect(resultText).toContain('Complete');
+      expect(resultText).not.toContain('Canary');
+    });
+    expect(core.executeDuplicateMerge).toHaveBeenCalledTimes(2);
+
+    // 4. Partner & Shared Quota Audit: Run -> CSV -> Inspect jump to Filter & Preview
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="shared-audit"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="shared-audit-run"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="shared-audit-summary"]')).not.toBeNull();
+    });
+    const auditSummary = shadow.querySelector('[data-role="shared-audit-summary"]')!;
+    expect(auditSummary.textContent).toContain('21.5%');
+    expect(auditSummary.textContent).toContain('Vacation 2025');
+
+    const albumRows = Array.from(auditSummary.querySelectorAll<HTMLElement>('[data-shared-album]')).map((r) =>
+      r.getAttribute('data-shared-album')
+    );
+    expect(albumRows).toEqual(['alb_1', 'alb_3']);
+
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="shared-audit-csv"]')!.click();
+
+    // Inspect Hogs jumps to Filter & Preview with hogs loaded
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="shared-audit-inspect"]')!.click();
+    expect(shadow.querySelector<HTMLElement>('[data-panel="filter"]')!.hidden).toBe(false);
+    expect(shadow.querySelector('[data-stat="matched-count"]')?.textContent).toBe('2');
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });

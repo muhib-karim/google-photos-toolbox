@@ -508,6 +508,325 @@ export interface ActionExecutionOptions {
   preloadedItems?: MediaItem[];
 }
 
+// ===========================================================================
+// v2.0 Pro Toolbox Expansion Types
+// ===========================================================================
+
+export type MigrationFormat = 'immich' | 'photoprism-exiftool' | 'portable-json' | 'portable-csv';
+
+export interface MigrationAssetRecord {
+  mediaKey: string;
+  dedupKey: string;
+  fileName: string;
+  originalTakenAt: string | null;
+  timestampMs: number | null;
+  timezoneOffsetSec: number;
+  creationTime: string | null;
+  description: string;
+  isFavorite: boolean;
+  isArchived: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  locationName: string | null;
+  durationMs: number | null;
+  resWidth: number | null;
+  resHeight: number | null;
+  sizeBytes: number | null;
+  isOriginalQuality: boolean | null;
+  takesUpSpace: boolean | null;
+  albums: string[];
+}
+
+export interface MigrationAlbumRecord {
+  id: string;
+  albumName: string;
+  isShared: boolean;
+  itemCount: number;
+  assetMediaKeys: string[];
+  assetFilenames: string[];
+}
+
+export interface MigrationPreflightReport {
+  totalItems: number;
+  enrichedCount: number;
+  enrichedPercent: number;
+  withFileNameCount: number;
+  withDescriptionCount: number;
+  withGpsCount: number;
+  withAlbumLinkCount: number;
+  albumCount: number;
+  warnings: string[];
+}
+
+export interface ImmichMigrationManifest {
+  schemaVersion: 'gptb-immich-manifest/1.0';
+  generator: string;
+  exportedAt: string;
+  account: string;
+  stats: MigrationPreflightReport;
+  albums: MigrationAlbumRecord[];
+  assets: MigrationAssetRecord[];
+}
+
+export interface ExifToolSidecarRecord {
+  SourceFile: string;
+  DateTimeOriginal?: string;
+  CreateDate?: string;
+  OffsetTimeOriginal?: string;
+  Description?: string;
+  ImageDescription?: string;
+  'XMP-dc:Description'?: string;
+  GPSLatitude?: number;
+  GPSLatitudeRef?: 'N' | 'S';
+  GPSLongitude?: number;
+  GPSLongitudeRef?: 'E' | 'W';
+  Keywords?: string[];
+  Rating?: number;
+  'XMP:Label'?: string;
+}
+
+export interface MigrationExportOptions {
+  format: MigrationFormat;
+  account?: string;
+  /** Optional map of albumKey -> Set of mediaKey or dedupKey */
+  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>;
+  exportedAt?: string;
+}
+
+export interface MigrationExportResult {
+  format: MigrationFormat;
+  fileName: string;
+  mimeType: string;
+  content: string;
+  assetCount: number;
+  albumCount: number;
+  preflight: MigrationPreflightReport;
+}
+
+export type TakeoutSourceFormat =
+  | 'exiftool-json'
+  | 'takeout-sidecars'
+  | 'fixer-json'
+  | 'fixer-csv'
+  | 'date-restorer-tuples';
+
+export interface TakeoutEntry {
+  fileName: string;
+  sourcePath?: string;
+  mediaKey?: string;
+  dedupKey?: string;
+  timestampMs: number;
+  timezoneOffsetSec?: number;
+  description?: string;
+  latitude?: number;
+  longitude?: number;
+  people?: string[];
+  sourceFormat: TakeoutSourceFormat;
+}
+
+export type ReconciliationStatus = 'mismatch' | 'matched' | 'ambiguous' | 'unmatched';
+export type MatchConfidence = 'exact-key' | 'exact-filename' | 'disambiguated' | 'none';
+
+export interface ReconciliationDiffItem {
+  entry: TakeoutEntry;
+  cloudItem?: MediaItem;
+  matchConfidence: MatchConfidence;
+  status: ReconciliationStatus;
+  deltaSec?: number;
+  timezoneOnlyDrift?: boolean;
+  descriptionMissingInCloud?: boolean;
+  gpsMissingInCloud?: boolean;
+  reason?: string;
+}
+
+export interface TakeoutReconcileOptions {
+  /** Minimum timestamp delta in seconds to classify as mismatch (default: 60) */
+  toleranceSec?: number;
+  /** Include items where UTC instant matches within tolerance but timezone offset differs */
+  includeTimezoneOnly?: boolean;
+  /** Target Google account email stamped on generated DateRestorePayload */
+  account?: string;
+}
+
+export interface TakeoutReconciliationReport {
+  format: TakeoutSourceFormat;
+  totalInputEntries: number;
+  mismatches: ReconciliationDiffItem[];
+  matched: ReconciliationDiffItem[];
+  ambiguous: ReconciliationDiffItem[];
+  unmatched: ReconciliationDiffItem[];
+  descriptionBackfillCandidates: ReconciliationDiffItem[];
+  gpsGapCount: number;
+  dateRestorePayload: DateRestorePayload;
+}
+
+export interface TakeoutApplyOptions {
+  canaryOnly?: boolean;
+  flipTimezone?: boolean;
+  alsoBackfillDescriptions?: boolean;
+  keepScreenAwake?: boolean;
+  account?: string;
+  onProgress?: (event: ProgressEvent) => void;
+  onLog?: (level: LogLevel, message: string) => void;
+}
+
+export interface TakeoutApplyResult {
+  datesApplied: number;
+  datesFailed: number;
+  datesSkipped: number;
+  descriptionsApplied: number;
+  descriptionsFailed: number;
+  stopped: boolean;
+  canary: boolean;
+  elapsedMs: number;
+}
+
+export type DuplicateMergeStrategy = 'fill-missing' | 'concat-unique';
+
+export interface DuplicateClusterMergePlan {
+  clusterId: number;
+  winner: MediaItem;
+  losers: MediaItem[];
+  reclaimableBytes: number;
+  plannedDescription?: string;
+  promoteFavorite: boolean;
+  missingAlbumKeys: string[];
+  missingAlbumTitles: string[];
+  missingAlbumIsShared?: boolean[];
+  inheritedGeo?: GeoLocation;
+  inheritedTimestampMs?: number;
+  inheritedTimezoneOffsetSec?: number;
+  notes: string[];
+}
+
+export interface DuplicateMergePlan {
+  clusters: DuplicateClusterMergePlan[];
+  totalClusters: number;
+  totalLosers: number;
+  reclaimableBytes: number;
+  descriptionsToMerge: number;
+  favoritesToPromote: number;
+  albumLinksToAdd: number;
+  geoNotesCount: number;
+  datesToInherit: number;
+}
+
+export interface DuplicateMergeOptions {
+  mergeStrategy?: DuplicateMergeStrategy;
+  promoteFavorite?: boolean;
+  unionAlbums?: boolean;
+  inheritEarliestDate?: boolean;
+  /** When true, moves losers to trash ONLY after 100% of winner metadata upgrades succeed */
+  trashLosers?: boolean;
+  /** When true, only executes the first cluster as a safety canary */
+  canaryOnly?: boolean;
+  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>;
+  albums?: readonly Album[];
+}
+
+export interface DuplicateMergeClusterOutcome {
+  clusterId: number;
+  winnerKey: string;
+  metadataOk: boolean;
+  metadataErrors: string[];
+  trashedLoserKeys: string[];
+  sparedLoserKeys: string[];
+}
+
+export interface DuplicateMergeResult {
+  plannedClusters: number;
+  processedClusters: number;
+  metadataUpgradedWinners: number;
+  albumLinksAdded: number;
+  favoritesPromoted: number;
+  descriptionsUpdated: number;
+  datesInherited: number;
+  trashedLosers: number;
+  sparedLosers: number;
+  failedClusters: number;
+  stopped: boolean;
+  canary: boolean;
+  elapsedMs: number;
+  outcomes: DuplicateMergeClusterOutcome[];
+}
+
+export interface MonthlyBurnPoint {
+  month: string;
+  bytes: number;
+  itemCount: number;
+  videoBytes: number;
+  photoBytes: number;
+}
+
+export interface RecipeImpactRecommendation {
+  recipeId: string;
+  title: string;
+  description: string;
+  matchedCount: number;
+  reclaimableBytes: number;
+  extraRunwayMonths: number | null;
+  priority: 'high' | 'medium' | 'low';
+  suggestedAction: ActionId;
+}
+
+export interface LibraryHealthDimension {
+  id: 'quota-runway' | 'duplicate-waste' | 'metadata-gps' | 'upload-integrity' | 'shared-hygiene';
+  label: string;
+  score: number;
+  maxScore: number;
+  status: 'good' | 'warn' | 'critical';
+  detail: string;
+}
+
+export interface LibraryHealthScore {
+  totalScore: number;
+  grade: 'A' | 'B' | 'C' | 'D' | 'F';
+  dimensions: LibraryHealthDimension[];
+}
+
+export interface QuotaForecastReport {
+  status: 'full' | 'critical' | 'warning' | 'healthy' | 'no-data';
+  totalUsedBytes: number;
+  totalAvailableBytes: number;
+  remainingBytes: number;
+  usedPercent: number;
+  monthlyBurnBytes: number;
+  allTimeMonthlyBytes: number;
+  trendDirection: 'accelerating' | 'steady' | 'decelerating' | 'insufficient-data';
+  daysUntilFull: number | null;
+  projectedFillDate: string | null;
+  monthlySeries: MonthlyBurnPoint[];
+  recommendations: RecipeImpactRecommendation[];
+  healthScore: LibraryHealthScore;
+}
+
+export interface SharedAlbumQuotaRow {
+  albumKey: string;
+  title: string;
+  isShared: boolean;
+  totalItems: number;
+  consumingCount: number;
+  consumingBytes: number;
+  nonOwnedConsumingCount: number;
+  nonOwnedConsumingBytes: number;
+  originalQualityConsumingBytes: number;
+  topOffenders: MediaItem[];
+}
+
+export interface SharedQuotaAuditReport {
+  totalLibraryConsumingBytes: number;
+  sharedAlbumConsumingCount: number;
+  sharedAlbumConsumingBytes: number;
+  nonOwnedConsumingCount: number;
+  nonOwnedConsumingBytes: number;
+  partnerSharedConsumingCount: number;
+  partnerSharedConsumingBytes: number;
+  estimatedStorageSaverReclaimBytes: number;
+  percentOfQuotaInShared: number;
+  albums: SharedAlbumQuotaRow[];
+  invisibleHogItems: MediaItem[];
+}
+
 declare global {
   interface Window {
     WIZ_global_data?: Record<string, unknown>;

@@ -175,6 +175,7 @@ function walkFiles(dir, baseDir = dir) {
   const results = [];
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (entry.name.includes('.tmp.')) continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...walkFiles(fullPath, baseDir));
@@ -257,7 +258,7 @@ function createZipArchive(sourceDir, outFile) {
   eocd.writeUInt16LE(0, 20);
 
   const archive = Buffer.concat([...localParts, centralDir, eocd]);
-  fs.writeFileSync(outFile, archive);
+  writeFileAtomic(outFile, archive);
 }
 
 // ---------------------------------------------------------------------------
@@ -268,17 +269,28 @@ function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+function writeFileAtomic(filePath, data) {
+  ensureDir(path.dirname(filePath));
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+  fs.writeFileSync(tmpPath, data);
+  fs.renameSync(tmpPath, filePath);
+}
+
+function copyFileAtomic(srcPath, destPath) {
+  writeFileAtomic(destPath, fs.readFileSync(srcPath));
+}
+
 function writeIcons(targetIconsDir) {
   ensureDir(targetIconsDir);
-  for (const size of [16, 48, 128]) {
-    fs.writeFileSync(path.join(targetIconsDir, `icon${size}.png`), renderIconPng(size));
+  for (const size of [16, 32, 48, 128]) {
+    writeFileAtomic(path.join(targetIconsDir, `icon${size}.png`), renderIconPng(size));
   }
 }
 
 function copyManifestWithVersion(srcPath, destPath) {
   const manifest = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
   manifest.version = VERSION;
-  fs.writeFileSync(destPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  writeFileAtomic(destPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 function copyExtensionPopup(destDir, footerLeft, subtitle = '100% client-side bulk organizer') {
@@ -288,8 +300,8 @@ function copyExtensionPopup(destDir, footerLeft, subtitle = '100% client-side bu
     .replace('{{SUBTITLE}}', subtitle)
     .replace('{{FOOTER_LEFT}}', footerLeft)
     .replace('{{FOOTER_RIGHT}}', `v${VERSION}`);
-  fs.writeFileSync(path.join(destDir, 'popup.html'), html, 'utf8');
-  fs.copyFileSync(path.join(popupSrc, 'popup.js'), path.join(destDir, 'popup.js'));
+  writeFileAtomic(path.join(destDir, 'popup.html'), html);
+  copyFileAtomic(path.join(popupSrc, 'popup.js'), path.join(destDir, 'popup.js'));
 }
 
 async function bundleIife(entryPoint, outFile, banner = '') {
@@ -334,8 +346,7 @@ async function bundleIife(entryPoint, outFile, banner = '') {
 
   const code = result.outputFiles[0].text;
   const full = banner ? `${banner}\n${code}` : code;
-  ensureDir(path.dirname(outFile));
-  fs.writeFileSync(outFile, full, 'utf8');
+  writeFileAtomic(outFile, full);
   return code;
 }
 
@@ -383,7 +394,6 @@ function buildUserscriptHeader() {
 
 async function main() {
   const startedAt = Date.now();
-  fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
   ensureDir(DOCS);
 
@@ -420,7 +430,7 @@ async function main() {
     path.join(firefoxSrc, 'manifest.json'),
     path.join(firefoxDir, 'manifest.json'),
   );
-  fs.copyFileSync(path.join(firefoxSrc, 'bridge.js'), path.join(firefoxDir, 'bridge.js'));
+  copyFileAtomic(path.join(firefoxSrc, 'bridge.js'), path.join(firefoxDir, 'bridge.js'));
   copyExtensionPopup(firefoxDir, 'Firefox WebExtension', 'Firefox Desktop &amp; Android');
   writeIcons(path.join(firefoxDir, 'icons'));
   await bundleIife(
@@ -437,11 +447,11 @@ async function main() {
     bookmarkletJsPath,
   );
   // Mirror hosted bookmarklet bundle into docs/ for GitHub Pages loader
-  fs.copyFileSync(bookmarkletJsPath, path.join(DOCS, 'bookmarklet.js'));
+  copyFileAtomic(bookmarkletJsPath, path.join(DOCS, 'bookmarklet.js'));
 
   const bookmarkletInline = `javascript:${encodeURIComponent(bookmarkletCode.trim())}`;
   const bookmarkletInlinePath = path.join(DIST, 'bookmarklet-inline.txt');
-  fs.writeFileSync(bookmarkletInlinePath, bookmarkletInline, 'utf8');
+  writeFileAtomic(bookmarkletInlinePath, bookmarkletInline);
 
   const bookmarkletLoader =
     `javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));` +
@@ -450,8 +460,8 @@ async function main() {
     `document.head.appendChild(s)})();`;
   const bookmarkletLoaderPath = path.join(DIST, 'bookmarklet-loader.txt');
   const bookmarkletTxtPath = path.join(DIST, 'bookmarklet.txt');
-  fs.writeFileSync(bookmarkletLoaderPath, bookmarkletLoader, 'utf8');
-  fs.writeFileSync(bookmarkletTxtPath, bookmarkletLoader, 'utf8');
+  writeFileAtomic(bookmarkletLoaderPath, bookmarkletLoader);
+  writeFileAtomic(bookmarkletTxtPath, bookmarkletLoader);
 
   // 5. Interactive Showcase Demo Bundle for GitHub Pages
   const demoBundlePath = path.join(DOCS, 'demo-bundle.js');
@@ -480,10 +490,9 @@ async function main() {
     artifacts,
   };
 
-  fs.writeFileSync(
+  writeFileAtomic(
     path.join(DIST, 'build-manifest.json'),
     `${JSON.stringify(manifest, null, 2)}\n`,
-    'utf8',
   );
 
   const releaseFiles = [
@@ -500,7 +509,7 @@ async function main() {
         return `${info.sha256}  ${path.basename(f)}`;
       })
       .join('\n') + '\n';
-  fs.writeFileSync(path.join(DIST, 'SHA256SUMS.txt'), sumsText, 'utf8');
+  writeFileAtomic(path.join(DIST, 'SHA256SUMS.txt'), sumsText);
 
   // Clean summary table
   console.log(`\nGoogle Photos Toolbox v${VERSION} — built in ${manifest.durationMs}ms\n`);

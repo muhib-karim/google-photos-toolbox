@@ -8,19 +8,32 @@ import {
   type ActionId,
   type Album,
   type DryRunPreview,
+  type DuplicateMergeOptions,
+  type DuplicateMergePlan,
+  type DuplicateMergeResult,
   type EngineSettings,
   type Filter,
   type IndexStats,
   type JobSummary,
   type LogLevel,
   type MediaItem,
+  type MigrationExportOptions,
+  type MigrationExportResult,
+  type MigrationPreflightReport,
   type ProgressEvent,
+  type QuotaForecastReport,
   type SharedLink,
+  type SharedQuotaAuditReport,
   type SimilarityCluster,
   type Source,
   type StorageAnalysis,
+  type TakeoutApplyOptions,
+  type TakeoutApplyResult,
+  type TakeoutReconcileOptions,
+  type TakeoutReconciliationReport,
 } from '../types';
 import { DateRestorerEngine } from './date-restorer';
+import { executeDuplicateMerge, planDuplicateMerge } from './duplicate-merger';
 import {
   ActionExecutor,
   READ_ONLY_ACTIONS,
@@ -34,10 +47,23 @@ import {
   sortMediaItems,
   validateFilter,
 } from './filters';
+import {
+  buildImmichAlbumSyncScript,
+  buildImmichManifest,
+  buildMigrationPreflight,
+  exportMigrationBundle,
+} from './migration-bridge';
+import { forecastStorageQuota } from './quota-forecast';
 import { analyzeStorage, generateFilterDescription } from './recipes';
+import { auditSharedLibraryQuota } from './shared-audit';
 import { findExactDuplicates, findSimilarItems } from './similarity';
+import {
+  applyTakeoutReconciliation,
+  parseTakeoutInput,
+  reconcileTakeoutAgainstCloud,
+} from './takeout-reconciler';
 
-export const TOOLBOX_VERSION = '1.0.0';
+export const TOOLBOX_VERSION = '2.0.0';
 
 const VALID_ACTION_IDS: ReadonlySet<string> = new Set<ActionId>([
   'toExistingAlbum',
@@ -69,6 +95,8 @@ export interface ToolboxCoreOptions {
   settings?: Partial<EngineSettings>;
   onProgress?: (event: ProgressEvent) => void;
   onLog?: (level: LogLevel, message: string) => void;
+  /** Optional provider for albumKey -> Set<mediaKey|dedupKey> (e.g. demo or cached map) */
+  albumMembershipProvider?: () => Promise<Map<string, Set<string>>>;
 }
 
 export interface GlobalToolboxHandle {
@@ -219,6 +247,7 @@ export class ToolboxCore {
   private currentSettings: EngineSettings;
   private readonly onProgress?: (event: ProgressEvent) => void;
   private readonly onLog?: (level: LogLevel, message: string) => void;
+  private readonly albumMembershipProvider?: () => Promise<Map<string, Set<string>>>;
 
   // Strict run isolation state.
   private runCounter = 0;
@@ -232,6 +261,7 @@ export class ToolboxCore {
     this.currentSettings = { ...DEFAULT_ENGINE_SETTINGS, ...options.settings };
     this.onProgress = options.onProgress;
     this.onLog = options.onLog;
+    this.albumMembershipProvider = options.albumMembershipProvider;
 
     this.api = options.api ?? new PhotosApiClient();
     this.store = options.store ?? new LibraryIndexStore(this.accountName);
@@ -955,5 +985,262 @@ export class ToolboxCore {
     if (actionId === 'copyDescFromOther' || actionId === 'setDateFromFilename') {
       await this.store.putMediaBatch(appliedItems);
     }
+  }
+
+  // =========================================================================
+  // v2.0 Pro Toolbox Orchestrators
+  // =========================================================================
+
+  /**
+   * Collects album membership (`albumKey -> Set<mediaKey|dedupKey>`).
+   * Uses `albumMembershipProvider` when configured (e.g. demo mode), otherwise
+   * fetches album pages with bounded concurrency.
+   */
+  async collectAlbumMembership(
+    albums?: readonly Album[],
+    options?: { sharedOnly?: boolean }
+  ): Promise<Map<string, Set<string>>> {
+    if (this.albumMembershipProvider) {
+      return this.albumMembershipProvider();
+    }
+    const targetAlbums = (albums ?? (await this.getAlbums())).filter(
+      (a) => Boolean(a.mediaKey) && (!options?.sharedOnly || a.isShared === true)
+    );
+    const membership = new Map<string, Set<string>>();
+    if (targetAlbums.length === 0) return membership;
+
+    const fetched = await allOrFirstError(
+      targetAlbums,
+      this.currentSettings.maxConcurrentBatchApiReq,
+      async (album) => {
+        const items = await this.fetchAlbumItems(
+          album.mediaKey,
+          undefined,
+          album.isShared,
+          null,
+          () => true
+        );
+        return { albumKey: album.mediaKey, items };
+      }
+    );
+    for (const entry of fetched) {
+      const keys = new Set<string>();
+      for (const item of entry.items) {
+        if (item.mediaKey) keys.add(item.mediaKey);
+        if (item.dedupKey) keys.add(item.dedupKey);
+      }
+      membership.set(entry.albumKey, keys);
+    }
+    return membership;
+  }
+
+  /**
+   * Computes time-series storage burn rate, projected fill date, dynamic
+   * recipe runway recommendations, and 5-dimension Library Health Score.
+   */
+  async getQuotaForecast(includeQuota = true): Promise<QuotaForecastReport> {
+    await this.store.init();
+    const [items, albums, quota] = await Promise.all([
+      this.store.getAllMedia(),
+      this.store.getAlbums(),
+      includeQuota ? this.api.getStorageQuota().catch(() => null) : Promise.resolve(null),
+    ]);
+    const membership = this.albumMembershipProvider ? await this.albumMembershipProvider() : undefined;
+    const sharedAudit = auditSharedLibraryQuota(items, albums, membership);
+    return forecastStorageQuota(items, quota, { sharedAudit });
+  }
+
+  /**
+   * Pre-flight completeness report before exporting an Immich / PhotoPrism migration bundle.
+   */
+  async getMigrationPreflight(options?: {
+    includeAlbumMembership?: boolean;
+  }): Promise<{
+    preflight: MigrationPreflightReport;
+    items: MediaItem[];
+    albums: Album[];
+    albumMembership?: Map<string, Set<string>>;
+  }> {
+    await this.store.init();
+    const [items, albums] = await Promise.all([
+      this.store.getAllMedia(),
+      this.getAlbums(),
+    ]);
+    const albumMembership =
+      options?.includeAlbumMembership || this.albumMembershipProvider
+        ? await this.collectAlbumMembership(albums)
+        : undefined;
+    const preflight = buildMigrationPreflight(items, albums, albumMembership);
+    return { preflight, items, albums, albumMembership };
+  }
+
+  /**
+   * Exports local library index as Immich manifest (+ optional album sync script),
+   * PhotoPrism / ExifTool JSON sidecars, or portable JSON / CSV.
+   */
+  async exportMigration(
+    options: Omit<MigrationExportOptions, 'account'> & { includeAlbumMembership?: boolean }
+  ): Promise<MigrationExportResult & { immichSyncScript?: string }> {
+    const { items, albums, albumMembership } = await this.getMigrationPreflight({
+      includeAlbumMembership: options.includeAlbumMembership,
+    });
+    const effectiveMembership = options.albumMembership ?? albumMembership;
+    const result = exportMigrationBundle(items, albums, {
+      ...options,
+      account: this.accountName,
+      albumMembership: effectiveMembership,
+    });
+    let immichSyncScript: string | undefined;
+    if (options.format === 'immich') {
+      const manifest = buildImmichManifest(items, albums, {
+        account: this.accountName,
+        albumMembership: effectiveMembership,
+        exportedAt: options.exportedAt,
+      });
+      immichSyncScript = buildImmichAlbumSyncScript(manifest);
+    }
+    return { ...result, immichSyncScript };
+  }
+
+  /**
+   * Parses `google-takeout-metadata-fixer` / ExifTool / Takeout sidecar / CSV / tuple input
+   * and diffs local corrected dates against the cloud library index.
+   */
+  async reconcileTakeout(
+    rawText: string,
+    options?: TakeoutReconcileOptions
+  ): Promise<{ report: TakeoutReconciliationReport; warnings: string[] }> {
+    await this.store.init();
+    const parsed = parseTakeoutInput(rawText);
+    const cloudItems = await this.store.getAllMedia();
+    const report = reconcileTakeoutAgainstCloud(parsed.entries, cloudItems, parsed.format, {
+      ...options,
+      account: options?.account ?? parsed.account ?? this.accountName,
+    });
+    return { report, warnings: parsed.warnings };
+  }
+
+  /**
+   * Applies Takeout date (and optional description) mismatches via 20x multiplexed RPCs.
+   */
+  async applyTakeoutReconciliation(
+    report: TakeoutReconciliationReport,
+    options?: TakeoutApplyOptions
+  ): Promise<TakeoutApplyResult> {
+    const runId = this.beginRun();
+    const wake = options?.keepScreenAwake !== false ? await acquireWakeLock() : null;
+    try {
+      return await applyTakeoutReconciliation(
+        report,
+        {
+          api: this.api,
+          dateRestorer: this.dateRestorer,
+          store: this.store,
+          isStopped: () => !this.isRunActive(runId),
+        },
+        {
+          ...options,
+          account: options?.account ?? this.accountName,
+          onProgress: options?.onProgress ?? this.onProgress,
+          onLog: options?.onLog ?? this.onLog,
+        }
+      );
+    } finally {
+      await releaseWakeLock(wake);
+      this.finishRun(runId);
+    }
+  }
+
+  /**
+   * Plans non-lossy duplicate merges (winner metadata union before trashing losers).
+   */
+  async planDuplicateMerge(
+    clusters?: readonly SimilarityCluster[],
+    options?: DuplicateMergeOptions & { includeAlbumMembership?: boolean }
+  ): Promise<DuplicateMergePlan> {
+    await this.store.init();
+    const [items, albums] = await Promise.all([
+      this.store.getAllMedia(),
+      this.getAlbums(),
+    ]);
+    const targetClusters = clusters ?? findExactDuplicates(items);
+    const membership =
+      options?.albumMembership ??
+      (options?.includeAlbumMembership || this.albumMembershipProvider
+        ? await this.collectAlbumMembership(albums)
+        : undefined);
+    return planDuplicateMerge(targetClusters, {
+      ...options,
+      albums: options?.albums ?? albums,
+      albumMembership: membership,
+    });
+  }
+
+  /**
+   * Executes a DuplicateMergePlan with strict non-lossy ordering: losers in a cluster
+   * are NEVER trashed unless 100% of that cluster's winner metadata upgrades succeed.
+   */
+  async executeDuplicateMerge(
+    plan: DuplicateMergePlan,
+    options?: DuplicateMergeOptions
+  ): Promise<DuplicateMergeResult> {
+    const runId = this.beginRun();
+    const wake = this.currentSettings.keepScreenAwake ? await acquireWakeLock() : null;
+    try {
+      const albums = options?.albums ?? (await this.getAlbums().catch(() => [] as Album[]));
+      return await executeDuplicateMerge(
+        plan,
+        {
+          api: this.api,
+          store: this.store,
+          isStopped: () => !this.isRunActive(runId),
+          onProgress: this.onProgress,
+          onLog: this.onLog,
+        },
+        { ...options, albums }
+      );
+    } finally {
+      await releaseWakeLock(wake);
+      this.finishRun(runId);
+    }
+  }
+
+  /**
+   * Audits shared-album & partner-shared items consuming Google account storage quota.
+   */
+  async auditSharedQuota(options?: {
+    includeAlbumMembership?: boolean;
+    partnerActorId?: string;
+    gaiaId?: string;
+    partnerSharedKeys?: ReadonlySet<string>;
+  }): Promise<SharedQuotaAuditReport> {
+    await this.store.init();
+    const [items, albums] = await Promise.all([
+      this.store.getAllMedia(),
+      this.getAlbums(),
+    ]);
+    const membership =
+      options?.includeAlbumMembership || this.albumMembershipProvider
+        ? await this.collectAlbumMembership(albums, { sharedOnly: true })
+        : undefined;
+    let partnerKeys: ReadonlySet<string> | undefined = options?.partnerSharedKeys;
+    if (!partnerKeys && options?.partnerActorId && options?.gaiaId) {
+      const actorId = options.partnerActorId;
+      const gaiaId = options.gaiaId;
+      try {
+        const partnerItems = await this.paginateGeneric<MediaItem>((pageId) =>
+          this.api.getPartnerSharedMedia(actorId, gaiaId, pageId)
+        );
+        const collected = new Set<string>();
+        for (const it of partnerItems) {
+          if (it.mediaKey) collected.add(it.mediaKey);
+          if (it.dedupKey) collected.add(it.dedupKey);
+        }
+        partnerKeys = collected;
+      } catch {
+        // Partner sharing may be unavailable on the account
+      }
+    }
+    return auditSharedLibraryQuota(items, albums, membership, partnerKeys);
   }
 }

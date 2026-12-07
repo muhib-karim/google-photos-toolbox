@@ -1,6 +1,7 @@
 import type { ToolboxCore } from '../engine/core';
 import { getSourceActionHint, triggerBrowserDownload } from '../engine/executor';
 import { generateFilterDescription, SMART_RECIPES } from '../engine/recipes';
+import { buildSharedAuditCsv } from '../engine/shared-audit';
 import { getPageWindow, getSessionContext, isInLockedFolder } from '../env/session';
 import {
   DEFAULT_ENGINE_SETTINGS,
@@ -10,6 +11,9 @@ import {
   type DateRestorePayload,
   type DateRestoreResult,
   type DryRunPreview,
+  type DuplicateMergeOptions,
+  type DuplicateMergePlan,
+  type DuplicateMergeResult,
   type EngineSettings,
   type Filter,
   type GeoEditParams,
@@ -17,25 +21,38 @@ import {
   type JobSummary,
   type LogEntry,
   type LogLevel,
+  type MigrationPreflightReport,
   type ProgressEvent,
+  type QuotaForecastReport,
+  type SharedQuotaAuditReport,
   type SmartRecipe,
   type Source,
   type StorageAnalysis,
+  type TakeoutApplyOptions,
+  type TakeoutApplyResult,
+  type TakeoutReconcileOptions,
+  type TakeoutReconciliationReport,
 } from '../types';
 import { AlbumPicker } from './components/album-picker';
 import { DateRestorerPanel, type DateRestoreCanaryComparison } from './components/date-restorer-panel';
 import { PreviewGrid } from './components/preview-grid';
+import {
+  ProToolsPanel,
+  type MigrationActionFormat,
+  type MigrationExportSummary,
+} from './components/pro-tools-panel';
 import { StorageDashboard } from './components/storage-dashboard';
 import { clearChildren, el, formatBytes, ICONS, svgIcon } from './dom-helpers';
 import { RingLog } from './ring-log';
 import { TOOLBOX_CSS } from './styles';
 
-export type TabId = 'dashboard' | 'filter' | 'actions' | 'date-restorer' | 'logs';
+export type TabId = 'dashboard' | 'filter' | 'actions' | 'pro' | 'date-restorer' | 'logs';
 
 export interface ToolboxAppOptions {
   version?: string;
   buildTarget?: string;
   demoMode?: boolean;
+  sampleTakeoutProvider?: () => string;
 }
 
 interface ActionMeta {
@@ -49,6 +66,7 @@ const TABS: ReadonlyArray<{ id: TabId; label: string; icon: string }> = [
   { id: 'dashboard', label: 'Dashboard', icon: ICONS.dashboard },
   { id: 'filter', label: 'Filter & Preview', icon: ICONS.filter },
   { id: 'actions', label: 'Actions', icon: ICONS.actions },
+  { id: 'pro', label: 'Pro Tools', icon: ICONS.sparkles },
   { id: 'date-restorer', label: 'Date Restorer', icon: ICONS.calendar },
   { id: 'logs', label: 'Logs & Settings', icon: ICONS.terminal },
 ];
@@ -227,7 +245,8 @@ function normalizeStringArray(val: string | string[] | undefined): string[] {
  */
 export class ToolboxApp {
   private readonly core: ToolboxCore;
-  private readonly options: Required<ToolboxAppOptions>;
+  private readonly options: Required<Pick<ToolboxAppOptions, 'version' | 'buildTarget' | 'demoMode'>> &
+    Pick<ToolboxAppOptions, 'sampleTakeoutProvider'>;
   private readonly ringLog = new RingLog(2000);
 
   private hostEl: HTMLDivElement | null = null;
@@ -236,6 +255,7 @@ export class ToolboxApp {
   private backdropEl: HTMLDivElement | null = null;
   private fabEl: HTMLButtonElement | null = null;
   private navButtonInjected: HTMLButtonElement | null = null;
+  private scrollAreaEl: HTMLElement | null = null;
 
   private statusPillEl: HTMLElement | null = null;
   private statusTextEl: HTMLElement | null = null;
@@ -289,7 +309,8 @@ export class ToolboxApp {
   private geoPlaceIdInputEl: HTMLInputElement | null = null;
   private lastJobSummary: JobSummary | null = null;
 
-  // Date restorer component
+  // Pro Tools & Date restorer components
+  private proToolsPanel: ProToolsPanel;
   private dateRestorerPanel: DateRestorerPanel;
 
   // Logs & Settings tab
@@ -310,6 +331,7 @@ export class ToolboxApp {
       version: options.version ?? '1.0.0',
       buildTarget: options.buildTarget ?? 'web',
       demoMode: options.demoMode ?? false,
+      sampleTakeoutProvider: options.sampleTakeoutProvider,
     };
 
     this.albumsIncludePicker = new AlbumPicker({
@@ -345,6 +367,21 @@ export class ToolboxApp {
       onClearIndex: () => this.runClearIndex(),
       onRefreshAnalysis: () => this.refreshDashboard(true),
       onSelectRecipe: (recipe) => this.applySmartRecipe(recipe),
+    });
+
+    this.proToolsPanel = new ProToolsPanel({
+      onRefreshPreflight: (includeAlbumMembership) => this.runMigrationPreflight(includeAlbumMembership),
+      onExportMigration: (format, includeAlbumMembership) =>
+        this.runMigrationExport(format, includeAlbumMembership),
+      onLoadSampleTakeout: this.options.sampleTakeoutProvider,
+      onTakeoutDiff: (rawText, opts) => this.runTakeoutDiff(rawText, opts),
+      onTakeoutApply: (report, opts) => this.runTakeoutApply(report, opts),
+      onBuildMergePlan: (opts) => this.runBuildMergePlan(opts),
+      onExecuteMerge: (plan, opts) => this.runExecuteMerge(plan, opts),
+      onRunSharedAudit: () => this.runSharedQuotaAudit(),
+      onInspectSharedHogs: (report) => this.inspectSharedAuditHogs(report),
+      onExportSharedAuditCsv: (report) => this.exportSharedAuditCsv(report),
+      onLog: (level, msg) => this.pushLog(level, msg),
     });
 
     this.dateRestorerPanel = new DateRestorerPanel({
@@ -482,9 +519,32 @@ export class ToolboxApp {
       panel.hidden = id !== tab;
     }
 
+    if (this.scrollAreaEl) {
+      this.scrollAreaEl.scrollTop = 0;
+    }
+
+    const activeTabBtn = this.navButtons.get(tab);
+    if (activeTabBtn && typeof activeTabBtn.scrollIntoView === 'function') {
+      activeTabBtn.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+
     if (tab === 'actions') {
       this.updateSourceActionHint();
       this.renderActionConfirmationBanner();
+    } else if (tab === 'pro') {
+      if (
+        !this.proToolsPanel.hasPreflight() &&
+        typeof this.core.getMigrationPreflight === 'function'
+      ) {
+        void this.core
+          .getMigrationPreflight({ includeAlbumMembership: false })
+          .then((res) => {
+            this.proToolsPanel.setPreflight(res.preflight);
+          })
+          .catch(() => {
+            // Silent background preflight; user can trigger Refresh Pre-Flight manually
+          });
+      }
     } else if (tab === 'logs') {
       this.ringLog.flushNow();
     }
@@ -552,6 +612,7 @@ export class ToolboxApp {
     this.rootEl = null;
     this.backdropEl = null;
     this.fabEl = null;
+    this.scrollAreaEl = null;
     this.isOpen = false;
   }
 
@@ -724,6 +785,11 @@ export class ToolboxApp {
     );
     const filterPanel = this.buildFilterPreviewPanel();
     const actionsPanel = this.buildActionsPanel();
+    const proPanel = el(
+      'section',
+      { className: 'gptb-tab-panel', role: 'tabpanel', 'data-panel': 'pro', hidden: true },
+      this.proToolsPanel.element
+    );
     const dateRestorerPanel = el(
       'section',
       { className: 'gptb-tab-panel', role: 'tabpanel', 'data-panel': 'date-restorer', hidden: true },
@@ -734,6 +800,7 @@ export class ToolboxApp {
     this.tabPanels.set('dashboard', dashboardPanel);
     this.tabPanels.set('filter', filterPanel);
     this.tabPanels.set('actions', actionsPanel);
+    this.tabPanels.set('pro', proPanel);
     this.tabPanels.set('date-restorer', dateRestorerPanel);
     this.tabPanels.set('logs', logsPanel);
 
@@ -743,9 +810,11 @@ export class ToolboxApp {
       dashboardPanel,
       filterPanel,
       actionsPanel,
+      proPanel,
       dateRestorerPanel,
       logsPanel
     );
+    this.scrollAreaEl = scrollArea;
 
     // Sticky Footer Progress Bar + Stop
     this.footerProgressMsgEl = el('span', { 'data-role': 'footer-progress-msg' }, 'Idle');
@@ -1586,16 +1655,210 @@ export class ToolboxApp {
 
   private async refreshDashboard(includeQuota = false): Promise<void> {
     try {
-      const [analysis, stats] = await Promise.all([
+      const [analysis, stats, forecast] = await Promise.all([
         this.core.getStorageAnalysis(includeQuota).catch(() => null as StorageAnalysis | null),
         this.core.store && typeof this.core.store.getStats === 'function'
           ? this.core.store.getStats().catch(() => null as IndexStats | null)
           : Promise.resolve(null),
+        typeof this.core.getQuotaForecast === 'function'
+          ? this.core.getQuotaForecast(includeQuota).catch(() => null as QuotaForecastReport | null)
+          : Promise.resolve(null),
       ]);
-      this.storageDashboard.update(analysis, stats);
+      this.storageDashboard.update(analysis, stats, forecast);
     } catch (err) {
       this.pushLog('warn', `Dashboard refresh note: ${errMsg(err)}`);
     }
+  }
+
+  private async runMigrationPreflight(includeAlbumMembership: boolean): Promise<MigrationPreflightReport> {
+    this.setBusy(true, 'Running Migration Pre-Flight…');
+    try {
+      const res = await this.core.getMigrationPreflight({ includeAlbumMembership });
+      this.pushLog(
+        'info',
+        `Migration pre-flight: ${res.preflight.enrichedPercent}% enriched across ${res.preflight.totalItems} item(s).`
+      );
+      return res.preflight;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runMigrationExport(
+    format: MigrationActionFormat,
+    includeAlbumMembership: boolean
+  ): Promise<MigrationExportSummary> {
+    this.setBusy(true, `Exporting ${format}…`);
+    try {
+      const targetFormat = format === 'immich-script' ? 'immich' : format;
+      const res = await this.core.exportMigration({
+        format: targetFormat,
+        includeAlbumMembership,
+      });
+
+      if (format === 'immich-script') {
+        const scriptFileName = res.fileName.replace(/\.json$/i, '') + '-album-sync.mjs';
+        const scriptContent = res.immichSyncScript ?? '';
+        triggerBrowserDownload(scriptFileName, scriptContent, 'text/javascript;charset=utf-8');
+        this.pushLog(
+          'success',
+          `Exported Immich album sync script "${scriptFileName}" (${res.albumCount} albums).`
+        );
+        return {
+          fileName: scriptFileName,
+          assetCount: res.assetCount,
+          albumCount: res.albumCount,
+          preflight: res.preflight,
+        };
+      }
+
+      triggerBrowserDownload(res.fileName, res.content, res.mimeType);
+      this.pushLog(
+        'success',
+        `Exported "${res.fileName}" (${res.assetCount} assets, ${res.albumCount} albums).`
+      );
+      return {
+        fileName: res.fileName,
+        assetCount: res.assetCount,
+        albumCount: res.albumCount,
+        preflight: res.preflight,
+      };
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runTakeoutDiff(
+    rawText: string,
+    options: TakeoutReconcileOptions
+  ): Promise<{ report: TakeoutReconciliationReport; warnings: string[] }> {
+    this.setBusy(true, 'Diffing Takeout against Cloud…');
+    try {
+      const res = await this.core.reconcileTakeout(rawText, {
+        ...options,
+        account: this.resolveCurrentAccount(),
+      });
+      this.pushLog(
+        'info',
+        `Takeout diff (${res.report.format}): ${res.report.mismatches.length} mismatch(es), ${res.report.matched.length} matched, ${res.report.unmatched.length} unmatched.`
+      );
+      return res;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runTakeoutApply(
+    report: TakeoutReconciliationReport,
+    options: TakeoutApplyOptions
+  ): Promise<TakeoutApplyResult> {
+    this.setBusy(true, options.canaryOnly ? 'Running Takeout Canary…' : 'Applying Takeout Fixes…');
+    try {
+      const result = await this.core.applyTakeoutReconciliation(report, {
+        ...options,
+        account: this.resolveCurrentAccount(),
+        keepScreenAwake: this.core.settings?.keepScreenAwake ?? true,
+        onProgress: (ev) => this.handleProgress(ev),
+        onLog: (lvl, msg) => this.pushLog(lvl, msg),
+      });
+      this.pushLog(
+        result.datesFailed > 0 || result.descriptionsFailed > 0 ? 'warn' : 'success',
+        `Takeout reconciliation applied ${result.datesApplied} date(s), ${result.descriptionsApplied} description(s).`
+      );
+      return result;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runBuildMergePlan(
+    options: DuplicateMergeOptions & { includeAlbumMembership?: boolean }
+  ): Promise<DuplicateMergePlan> {
+    this.setBusy(true, 'Scanning duplicate merge plan…');
+    try {
+      const plan = await this.core.planDuplicateMerge(undefined, options);
+      this.pushLog(
+        'info',
+        `Duplicate merge plan: ${plan.totalClusters} cluster(s), ${plan.totalLosers} loser(s), ${formatBytes(
+          plan.reclaimableBytes
+        )} reclaimable.`
+      );
+      return plan;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runExecuteMerge(
+    plan: DuplicateMergePlan,
+    options: DuplicateMergeOptions
+  ): Promise<DuplicateMergeResult> {
+    this.setBusy(true, options.canaryOnly ? 'Running Merge Canary…' : 'Executing Atomic Duplicate Merge…');
+    try {
+      const result = await this.core.executeDuplicateMerge(plan, options);
+      this.pushLog(
+        result.failedClusters > 0 ? 'warn' : 'success',
+        `Duplicate merge: ${result.processedClusters}/${result.plannedClusters} clusters, ${result.trashedLosers} trashed, ${result.sparedLosers} spared.`
+      );
+      return result;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private async runSharedQuotaAudit(): Promise<SharedQuotaAuditReport> {
+    this.setBusy(true, 'Auditing shared-library quota…');
+    try {
+      const report = await this.core.auditSharedQuota({ includeAlbumMembership: true });
+      this.pushLog(
+        'info',
+        `Shared quota audit: ${report.invisibleHogItems.length} hog item(s), ${report.percentOfQuotaInShared.toFixed(
+          1
+        )}% of quota in shared media.`
+      );
+      return report;
+    } finally {
+      this.setBusy(false, 'Ready');
+    }
+  }
+
+  private inspectSharedAuditHogs(report: SharedQuotaAuditReport): void {
+    const items = [...report.invisibleHogItems];
+    let totalBytes = 0;
+    let consumingBytes = 0;
+    for (const item of items) {
+      const b = item.size ?? item.spaceTaken ?? 0;
+      totalBytes += b;
+      consumingBytes += item.spaceTaken ?? b;
+    }
+
+    this.setSource('library');
+    this.applyFilterToInputs({ space: 'consuming', sortBy: 'quota-desc' });
+    const preview: DryRunPreview = {
+      source: 'library',
+      filterDescription: `Shared & partner quota hogs (${items.length} items)`,
+      items,
+      totalCount: items.length,
+      totalBytes,
+      consumingCount: items.length,
+      consumingBytes,
+      elapsedMs: 0,
+      fromLocalIndex: true,
+    };
+    this.lastPreview = preview;
+    this.previewGrid.setPreview(preview);
+    this.switchTab('filter');
+    this.pushLog(
+      'info',
+      `Loaded ${items.length} shared-library quota hog item(s) (${formatBytes(consumingBytes)}) into Filter & Preview.`
+    );
+  }
+
+  private exportSharedAuditCsv(report: SharedQuotaAuditReport): void {
+    const csv = buildSharedAuditCsv(report);
+    const fileName = `gptb-shared-quota-audit-${Date.now()}.csv`;
+    triggerBrowserDownload(fileName, csv, 'text/csv;charset=utf-8');
+    this.pushLog('success', `Exported shared quota audit CSV "${fileName}".`);
   }
 
   private async runSync(mode: 'delta' | 'full'): Promise<void> {
@@ -1715,6 +1978,7 @@ export class ToolboxApp {
   private setBusy(busy: boolean, statusLabel: string): void {
     this.busy = busy;
     this.storageDashboard.setBusy(busy);
+    this.proToolsPanel.setBusy(busy);
     if (this.fabEl) {
       this.fabEl.classList.toggle('is-busy', busy);
     }

@@ -72,6 +72,43 @@ async function waitForEval(page, fn, timeoutMs = 15_000) {
   throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
 }
 
+async function waitForShadow(page, selector, timeoutMs = 15_000) {
+  await page.waitForFunction(
+    (sel) => Boolean(document.getElementById('gptb-host')?.shadowRoot?.querySelector(sel)),
+    selector,
+    { timeout: timeoutMs },
+  );
+}
+
+async function clickShadow(page, selector, timeoutMs = 15_000) {
+  await page.waitForFunction(
+    (sel) => {
+      const node = document.getElementById('gptb-host')?.shadowRoot?.querySelector(sel);
+      if (!(node instanceof HTMLElement)) return false;
+      if ('disabled' in node && node.disabled) return false;
+      return true;
+    },
+    selector,
+    { timeout: timeoutMs },
+  );
+  const clicked = await page.evaluate((sel) => {
+    const node = document.getElementById('gptb-host')?.shadowRoot?.querySelector(sel);
+    if (node instanceof HTMLElement && !('disabled' in node && node.disabled)) {
+      node.click();
+      return true;
+    }
+    return false;
+  }, selector);
+  assert(clicked, `Shadow DOM element not clickable: ${selector}`);
+}
+
+async function getShadowText(page, selector) {
+  return page.evaluate(
+    (sel) => document.getElementById('gptb-host')?.shadowRoot?.querySelector(sel)?.textContent?.trim() || '',
+    selector,
+  );
+}
+
 async function shot(page, name) {
   if (!SCREENSHOTS_DIR) return;
   const out = path.join(SCREENSHOTS_DIR, name);
@@ -134,12 +171,15 @@ async function runShowcaseDesktop(browser, baseUrl) {
   }
   pass('All 5 Desktop/Mobile install tabs interactive', tabs.join(', '));
 
-  // Open real Shadow DOM Toolbox Drawer & wait for Quota progress bar hydration
+  // Open real Shadow DOM Toolbox Drawer & wait for Quota progress bar + Forecast + Health Score hydration
   await page.locator('#hero-launch-btn').click();
   await page.waitForFunction(
     () => Boolean(document.getElementById('gptb-host')?.shadowRoot?.querySelector('[data-role="quota-card"] .gptb-progress-fill')),
     { timeout: 10_000 },
   );
+  await waitForShadow(page, '[data-role="forecast-card"]', 15_000);
+  await waitForShadow(page, '[data-role="forecast-chart"]', 15_000);
+  await waitForShadow(page, '[data-role="health-score"]', 15_000);
   await page.waitForTimeout(250);
 
   const shadowOpen = await page.evaluate(() => {
@@ -151,6 +191,26 @@ async function runShowcaseDesktop(browser, baseUrl) {
   });
   assert(shadowOpen, 'Toolbox Shadow DOM drawer did not open');
   pass('Shadow DOM drawer open (Desktop 1440x900)', 'rendered cleanly');
+
+  const forecastState = await page.evaluate(() => {
+    const sr = document.getElementById('gptb-host')?.shadowRoot;
+    const card = sr?.querySelector('[data-role="forecast-card"]');
+    const chart = sr?.querySelector('[data-role="forecast-chart"]');
+    const health = sr?.querySelector('[data-role="health-score"]');
+    const chartRect = chart?.getBoundingClientRect();
+    return {
+      cardText: card?.textContent?.trim() || '',
+      chartReady: Boolean(chart && (chart.children.length > 0 || (chartRect && chartRect.width > 0))),
+      healthText: health?.textContent?.trim() || '',
+    };
+  });
+  assert(forecastState.cardText.length > 0, 'Desktop Dashboard [data-role="forecast-card"] did not render');
+  assert(forecastState.chartReady, 'Desktop Dashboard [data-role="forecast-chart"] did not render');
+  assert(forecastState.healthText.length > 0, 'Desktop Dashboard [data-role="health-score"] did not render');
+  pass(
+    'Desktop Dashboard Quota Forecast, Chart & Health Score',
+    forecastState.healthText.replace(/\s+/g, ' ').slice(0, 80),
+  );
   await shot(page, 'desktop-dashboard.png');
 
   // Click a Smart Recipe on Dashboard -> transitions to Filter & Preview
@@ -260,6 +320,63 @@ async function runShowcaseDesktop(browser, baseUrl) {
   assert(actionResultText.includes('Canary'), `Expected Canary result banner, got: ${actionResultText}`);
   pass('Actions Canary + inline 2-step confirm', actionResultText);
 
+  // Switch to Pro Tools tab & test ALL 4 v2.0 Pro Tools live
+  await clickShadow(page, '[data-tab="pro"]');
+  await page.waitForTimeout(200);
+
+  // 1. Migration Bridge: export Immich manifest & capture desktop-pro-tools.png
+  await clickShadow(page, 'button[data-pro-action="export-immich"]');
+  await waitForShadow(page, '[data-role="migration-result"]', 20_000);
+  const migrationResultText = await getShadowText(page, '[data-role="migration-result"]');
+  assert(migrationResultText.length > 0, 'Migration Bridge [data-role="migration-result"] is empty');
+  await page.evaluate(() => {
+    const sr = document.getElementById('gptb-host')?.shadowRoot;
+    const area = sr?.querySelector('.gptb-scroll-area');
+    if (area) area.scrollTop = 0;
+  });
+  await page.waitForTimeout(200);
+  await shot(page, 'desktop-pro-tools.png');
+  pass('Pro Tools: Migration Bridge (Immich export)', migrationResultText.replace(/\s+/g, ' ').slice(0, 90));
+
+  // 2. Takeout Reconciliation: sample -> diff -> canary
+  await clickShadow(page, '[data-pro-section="takeout"]');
+  await clickShadow(page, 'button[data-pro-action="takeout-sample"]');
+  await clickShadow(page, 'button[data-pro-action="takeout-diff"]');
+  await waitForShadow(page, '[data-role="takeout-diff-summary"]', 20_000);
+  const takeoutDiffText = await getShadowText(page, '[data-role="takeout-diff-summary"]');
+  assert(takeoutDiffText.length > 0, 'Takeout [data-role="takeout-diff-summary"] is empty');
+  await clickShadow(page, 'button[data-pro-action="takeout-canary"]');
+  await waitForShadow(page, '[data-role="takeout-result"]', 20_000);
+  const takeoutResultText = await getShadowText(page, '[data-role="takeout-result"]');
+  assert(takeoutResultText.length > 0, 'Takeout [data-role="takeout-result"] is empty');
+  pass(
+    'Pro Tools: Takeout Reconciliation (sample -> diff -> canary)',
+    takeoutResultText.replace(/\s+/g, ' ').slice(0, 90),
+  );
+
+  // 3. Duplicate Merge: build plan -> canary merge
+  await clickShadow(page, '[data-pro-section="dedup-merge"]');
+  await clickShadow(page, 'button[data-pro-action="merge-plan"]');
+  await waitForShadow(page, '[data-role="merge-plan-summary"]', 20_000);
+  const mergePlanText = await getShadowText(page, '[data-role="merge-plan-summary"]');
+  assert(mergePlanText.length > 0, 'Duplicate Merge [data-role="merge-plan-summary"] is empty');
+  await clickShadow(page, 'button[data-pro-action="merge-canary"]');
+  await waitForShadow(page, '[data-role="merge-result"]', 20_000);
+  const mergeResultText = await getShadowText(page, '[data-role="merge-result"]');
+  assert(mergeResultText.length > 0, 'Duplicate Merge [data-role="merge-result"] is empty');
+  pass(
+    'Pro Tools: Duplicate Merge (plan -> canary)',
+    mergeResultText.replace(/\s+/g, ' ').slice(0, 90),
+  );
+
+  // 4. Shared Quota Audit
+  await clickShadow(page, '[data-pro-section="shared-audit"]');
+  await clickShadow(page, 'button[data-pro-action="shared-audit-run"]');
+  await waitForShadow(page, '[data-role="shared-audit-summary"]', 20_000);
+  const sharedAuditText = await getShadowText(page, '[data-role="shared-audit-summary"]');
+  assert(sharedAuditText.length > 0, 'Shared Quota Audit [data-role="shared-audit-summary"] is empty');
+  pass('Pro Tools: Shared Quota Audit', sharedAuditText.replace(/\s+/g, ' ').slice(0, 90));
+
   // Verify Date Restorer and Logs & Settings tabs
   for (const tabId of ['date-restorer', 'logs']) {
     await page.evaluate((id) => {
@@ -270,6 +387,16 @@ async function runShowcaseDesktop(browser, baseUrl) {
     await page.waitForTimeout(200);
   }
   pass('Date Restorer + Logs & Settings tabs', 'mounted and switchable with zero errors');
+
+  // Verify hosted Privacy Policy page (/privacy.html)
+  const privacyResp = await page.goto(`${baseUrl}/privacy.html`, { waitUntil: 'networkidle' });
+  assert(
+    privacyResp && privacyResp.status() === 200,
+    `Expected HTTP 200 for /privacy.html, got ${privacyResp?.status()}`,
+  );
+  const privacyHeading = (await page.locator('h1').first().textContent())?.trim() || '';
+  assert(privacyHeading.length > 0, 'Expected non-empty <h1> heading on /privacy.html');
+  pass('Hosted Privacy Policy (/privacy.html)', `HTTP 200 · "${privacyHeading}"`);
 
   assert(errors.length === 0, `Console/page errors detected: ${errors.join('; ')}`);
   await context.close();
@@ -337,6 +464,21 @@ async function runShowcaseMobile(browser, baseUrl) {
   });
   await page.waitForTimeout(250);
   await shot(page, 'mobile-filter-preview.png');
+
+  // Tap Pro Tools -> Shared Quota Audit on Mobile & capture mobile-pro-tools.png
+  await clickShadow(page, '[data-tab="pro"]');
+  await clickShadow(page, '[data-pro-section="shared-audit"]');
+  await clickShadow(page, 'button[data-pro-action="shared-audit-run"]');
+  await waitForShadow(page, '[data-role="shared-audit-summary"]', 20_000);
+  const mobileAuditText = await getShadowText(page, '[data-role="shared-audit-summary"]');
+  assert(mobileAuditText.length > 0, 'Mobile Shared Quota Audit [data-role="shared-audit-summary"] is empty');
+  await page.evaluate(() => {
+    const sr = document.getElementById('gptb-host')?.shadowRoot;
+    sr?.querySelector('[data-role="shared-audit-summary"]')?.scrollIntoView({ block: 'start' });
+  });
+  await page.waitForTimeout(250);
+  await shot(page, 'mobile-pro-tools.png');
+  pass('Mobile Pro Tools: Shared Quota Audit', mobileAuditText.replace(/\s+/g, ' ').slice(0, 90));
 
   // Check mobile button ergonomics inside Shadow DOM
   const mobileMetrics = await page.evaluate(() => {

@@ -113,6 +113,29 @@ export {
   type ToolboxCoreOptions,
 } from './engine/core';
 
+// v2.0 Pro Toolbox Engines
+export {
+  buildImmichAlbumSyncScript,
+  buildImmichManifest,
+  buildMigrationPreflight,
+  buildPhotoPrismExifToolSidecars,
+  exportMigrationBundle,
+} from './engine/migration-bridge';
+export {
+  applyTakeoutReconciliation,
+  parseTakeoutInput,
+  reconcileTakeoutAgainstCloud,
+} from './engine/takeout-reconciler';
+export {
+  executeDuplicateMerge,
+  planDuplicateMerge,
+} from './engine/duplicate-merger';
+export { forecastStorageQuota } from './engine/quota-forecast';
+export {
+  auditSharedLibraryQuota,
+  buildSharedAuditCsv,
+} from './engine/shared-audit';
+
 // Shadow DOM UI & ring log
 export { RingLog, type RingLogListener } from './ui/ring-log';
 export { ToolboxApp, type TabId, type ToolboxAppOptions } from './ui/app';

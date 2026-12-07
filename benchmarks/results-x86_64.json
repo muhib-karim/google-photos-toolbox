@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T14:18:18.153Z",
+  "generatedAt": "2026-12-07T15:42:57.098Z",
   "environment": {
     "node": "v22.23.4",
     "platform": "linux",
@@ -11,28 +11,28 @@
     {
       "id": "repeat_filter_50k",
       "name": "Repeat Filtered Query (50,000 items, 9 filters)",
-      "gptkValue": 8403.42,
-      "gptbValue": 5.93,
+      "gptkValue": 8366.84,
+      "gptbValue": 3.87,
       "unit": "ms",
-      "speedup": 1417.5,
+      "speedup": 2160.5,
       "note": "GPTK re-fetches 104 RPC waves @ 80ms RTT (8320ms) + filter; GPTB queries local IndexedDB index in RAM"
     },
     {
       "id": "cpu_filter_50k",
       "name": "Pure CPU Multi-Filter (50,000 items, 9 filters)",
-      "gptkValue": 83.42,
-      "gptbValue": 5.93,
+      "gptkValue": 46.84,
+      "gptbValue": 3.87,
       "unit": "ms",
-      "speedup": 14.1,
+      "speedup": 12.1,
       "note": "Exact parity (1384 matched); zero intermediate array allocations"
     },
     {
       "id": "mih_similarity_10k",
       "name": "64-bit dHash Similarity Clustering (10,000 images, 0.95 threshold)",
-      "gptkValue": 517.47,
-      "gptbValue": 95.96,
+      "gptkValue": 297.72,
+      "gptbValue": 38.36,
       "unit": "ms",
-      "speedup": 5.4,
+      "speedup": 7.8,
       "note": "Exact parity (400 clusters); Uint32Array pigeonhole MIH vs O(n^2) scan"
     },
     {
@@ -56,10 +56,10 @@
     {
       "id": "ring_log_10k",
       "name": "UI Log Throughput (10,000 entries)",
-      "gptkValue": 1500.06,
-      "gptbValue": 5.38,
+      "gptkValue": 1010.22,
+      "gptbValue": 5.29,
       "unit": "ms",
-      "speedup": 279.1,
+      "speedup": 190.8,
       "note": "Capped 500 retained entries (rAF coalesced) vs 10000 unbounded DOM nodes"
     }
   ]

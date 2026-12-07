@@ -259,6 +259,8 @@ export const TOOLBOX_CSS = `
   background: var(--gptb-surface-3);
   color: var(--gptb-text-muted);
   border: 1px solid var(--gptb-border);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gptb-badge-accent {
@@ -556,6 +558,12 @@ textarea:focus-visible {
 .gptb-grid-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gptb-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1005,6 +1013,112 @@ textarea:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* Quota Forecast Chart & Library Health Score */
+.gptb-chart-wrap {
+  background: var(--gptb-surface-2);
+  border: 1px solid var(--gptb-border);
+  border-radius: var(--gptb-radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.gptb-chart-svg {
+  width: 100%;
+  height: auto;
+  min-height: 84px;
+  max-height: 112px;
+  display: block;
+}
+
+.gptb-chart-bar {
+  fill: var(--gptb-accent);
+  transition: opacity 0.14s ease;
+}
+
+.gptb-chart-bar:hover {
+  opacity: 0.82;
+}
+
+.gptb-chart-axis {
+  stroke: var(--gptb-border-strong);
+  stroke-width: 1;
+}
+
+.gptb-chart-label {
+  fill: var(--gptb-text-muted);
+  font-size: 10px;
+  font-family: inherit;
+}
+
+.gptb-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gptb-health-row {
+  display: grid;
+  grid-template-columns: minmax(115px, 175px) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.gptb-health-label {
+  color: var(--gptb-text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gptb-health-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--gptb-radius-pill);
+  background: var(--gptb-surface-3);
+  overflow: hidden;
+}
+
+.gptb-health-bar-fill {
+  height: 100%;
+  border-radius: var(--gptb-radius-pill);
+  background: var(--gptb-accent);
+  transition: width 0.2s ease;
+}
+
+.gptb-health-bar-fill[data-status="good"] {
+  background: var(--gptb-success);
+}
+
+.gptb-health-bar-fill[data-status="warn"] {
+  background: var(--gptb-warn);
+}
+
+.gptb-health-bar-fill[data-status="critical"] {
+  background: var(--gptb-danger);
+}
+
+.gptb-health-val {
+  font-family: var(--gptb-mono);
+  font-size: 11.5px;
+  color: var(--gptb-text-muted);
+  min-width: 42px;
+  text-align: right;
+}
+
+/* Pro Tools Textarea */
+.gptb-pro-textarea {
+  min-height: 110px;
+  resize: vertical;
+  font-family: var(--gptb-mono);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /* Mobile & Coarse Pointer Responsive Layout */
 @media (max-width: 767px), (pointer: coarse) {
   .gptb-backdrop {
@@ -1070,7 +1184,8 @@ textarea:focus-visible {
   }
 
   .gptb-grid-3,
-  .gptb-grid-4 {
+  .gptb-grid-4,
+  .gptb-grid-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1116,6 +1231,21 @@ textarea:focus-visible {
   .gptb-media-card input[type="checkbox"] {
     width: 24px;
     height: 24px;
+  }
+
+  .gptb-health-row {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+
+  .gptb-health-bar {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+
+  .gptb-pro-textarea {
+    min-height: 120px;
+    font-size: 13px;
   }
 }
 `;

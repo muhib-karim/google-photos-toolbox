@@ -55,22 +55,56 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
+ * Creates a clean SVG element via createElementNS so Trusted Types never flags SVG nodes.
+ */
+export function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, ElAttrValue>,
+  ...children: ElChild[]
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === false) continue;
+      if (key === 'textContent') {
+        node.textContent = String(value);
+      } else if (value === true) {
+        node.setAttribute(key, '');
+      } else {
+        node.setAttribute(key, String(value));
+      }
+    }
+  }
+
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    if (typeof child === 'string' || typeof child === 'number') {
+      node.appendChild(document.createTextNode(String(child)));
+    } else {
+      node.appendChild(child);
+    }
+  }
+
+  return node;
+}
+
+/**
  * Creates a clean SVG element via createElementNS so Trusted Types never flags SVG icons.
  */
 export function svgIcon(pathD: string, size = 18, viewBox = '0 0 24 24'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', viewBox);
-  svg.setAttribute('fill', 'currentColor');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', pathD);
-  svg.appendChild(path);
-
-  return svg;
+  return svgEl(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox,
+      fill: 'currentColor',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+    svgEl('path', { d: pathD })
+  );
 }
 
 /**

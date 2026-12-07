@@ -92,7 +92,7 @@ describe('multi-platform build outputs', () => {
     });
   }, 30_000);
 
-  it('produces a valid, lightweight Universal Userscript under 60 KB gzipped', () => {
+  it('produces a valid, lightweight Universal Userscript under 95 KB gzipped', () => {
     const filePath = path.join(DIST, 'google-photos-toolbox.user.js');
     expect(fs.existsSync(filePath)).toBe(true);
 
@@ -117,7 +117,7 @@ describe('multi-platform build outputs', () => {
     expect(body.length).toBeGreaterThan(200);
 
     const gzipBytes = zlib.gzipSync(raw, { level: 9 }).length;
-    expect(gzipBytes).toBeLessThan(60 * 1024);
+    expect(gzipBytes).toBeLessThan(95 * 1024);
   });
 
   it('produces a valid Chromium MV3 extension with MAIN world content script and crisp icons', () => {

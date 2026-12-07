@@ -221,13 +221,23 @@ export class DateRestorerEngine {
    */
   async testOneItem(
     payload: DateRestorePayload,
-    flipTimezone = false
+    flipTimezone = false,
+    isActive?: () => boolean
   ): Promise<DateRestoreTestResult> {
+    if (isActive && !isActive()) {
+      throw new TaskStoppedError();
+    }
     const validated = this.validatePayload(payload);
     const row = validated.items[0];
     const mediaKey = row[1];
 
+    if (isActive && !isActive()) {
+      throw new TaskStoppedError();
+    }
     const before = await this.api.getItemInfo(mediaKey);
+    if (isActive && !isActive()) {
+      throw new TaskStoppedError();
+    }
     const sent = rowToRequest(row, flipTimezone);
     await this.api.setItemsTimestamp([sent]);
     const after = await this.api.getItemInfo(mediaKey);

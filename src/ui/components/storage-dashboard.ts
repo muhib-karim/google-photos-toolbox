@@ -1,4 +1,9 @@
-import type { IndexStats, SmartRecipe, StorageAnalysis } from '../../types';
+import type {
+  IndexStats,
+  QuotaForecastReport,
+  SmartRecipe,
+  StorageAnalysis,
+} from '../../types';
 import {
   clearChildren,
   el,
@@ -6,6 +11,7 @@ import {
   formatDate,
   formatDuration,
   ICONS,
+  svgEl,
   svgIcon,
   type ElChild,
 } from '../dom-helpers';
@@ -47,6 +53,7 @@ export class StorageDashboard {
   private recipes: SmartRecipe[];
   private analysis: StorageAnalysis | null = null;
   private stats: IndexStats | null = null;
+  private forecast: QuotaForecastReport | null = null;
   private busy = false;
   private readonly callbacks: StorageDashboardCallbacks;
 
@@ -57,9 +64,14 @@ export class StorageDashboard {
     this.render();
   }
 
-  public update(analysis: StorageAnalysis | null, stats: IndexStats | null): void {
+  public update(
+    analysis: StorageAnalysis | null,
+    stats: IndexStats | null,
+    forecast?: QuotaForecastReport | null
+  ): void {
     this.analysis = analysis;
     this.stats = stats;
+    this.forecast = forecast ?? null;
     this.render();
   }
 
@@ -94,6 +106,9 @@ export class StorageDashboard {
     clearChildren(this.element);
 
     this.element.appendChild(this.buildQuotaCard());
+    if (this.forecast) {
+      this.element.appendChild(this.buildForecastCard(this.forecast));
+    }
     this.element.appendChild(this.buildIndexCard());
     this.element.appendChild(this.buildBreakdownCard());
     this.element.appendChild(this.buildRecipesCard());
@@ -158,6 +173,207 @@ export class StorageDashboard {
     }
 
     return card;
+  }
+
+  private buildForecastCard(forecast: QuotaForecastReport): HTMLElement {
+    const trendBadgeClass =
+      forecast.trendDirection === 'accelerating'
+        ? 'gptb-badge gptb-badge-danger'
+        : forecast.trendDirection === 'decelerating'
+          ? 'gptb-badge gptb-badge-success'
+          : forecast.trendDirection === 'steady'
+            ? 'gptb-badge gptb-badge-accent'
+            : 'gptb-badge';
+
+    const healthGradeClass =
+      forecast.healthScore.grade === 'A' || forecast.healthScore.grade === 'B'
+        ? 'gptb-badge gptb-badge-success'
+        : forecast.healthScore.grade === 'C'
+          ? 'gptb-badge gptb-badge-warn'
+          : 'gptb-badge gptb-badge-danger';
+
+    const fillDateLabel = forecast.projectedFillDate ?? 'No Fill Date';
+    const fillDateSub =
+      forecast.status === 'full'
+        ? 'Quota Full'
+        : forecast.daysUntilFull !== null && Number.isFinite(forecast.daysUntilFull)
+          ? `${forecast.daysUntilFull} days`
+          : 'Healthy';
+
+    const burnMetric = el(
+      'div',
+      { className: 'gptb-metric', 'data-role': 'forecast-burn' },
+      el('span', { className: 'gptb-metric-label' }, 'Monthly Burn Rate'),
+      el('span', { className: 'gptb-metric-value' }, `${formatBytes(forecast.monthlyBurnBytes)}/mo`)
+    );
+
+    const fillMetric = el(
+      'div',
+      { className: 'gptb-metric', 'data-role': 'forecast-fill-date' },
+      el('span', { className: 'gptb-metric-label' }, 'Projected Fill Date'),
+      el('span', { className: 'gptb-metric-value' }, fillDateLabel),
+      el('span', { className: 'gptb-metric-sub' }, fillDateSub)
+    );
+
+    const healthMetric = el(
+      'div',
+      { className: 'gptb-metric' },
+      el('span', { className: 'gptb-metric-label' }, 'Library Health Score'),
+      el(
+        'span',
+        {
+          className: 'gptb-metric-value',
+          'data-role': 'health-score',
+        },
+        `${forecast.healthScore.totalScore}/100 · Grade ${forecast.healthScore.grade}`
+      ),
+      el(
+        'div',
+        { className: 'gptb-row' },
+        el('span', { className: healthGradeClass }, `Grade ${forecast.healthScore.grade}`),
+        el('span', { className: 'gptb-metric-sub' }, `${forecast.usedPercent.toFixed(1)}% quota used`)
+      )
+    );
+
+    const healthList = el('div', { className: 'gptb-health-list', 'data-role': 'health-dimensions' });
+    for (const dim of forecast.healthScore.dimensions) {
+      const pct = Math.min(100, Math.max(0, (dim.score / Math.max(1, dim.maxScore)) * 100));
+      const fill = el('div', {
+        className: 'gptb-health-bar-fill',
+        'data-status': dim.status,
+      });
+      fill.style.width = `${pct.toFixed(1)}%`;
+
+      healthList.appendChild(
+        el(
+          'div',
+          { className: 'gptb-health-row', 'data-health-dim': dim.id, title: dim.detail },
+          el('span', { className: 'gptb-health-label' }, dim.label),
+          el('div', { className: 'gptb-health-bar' }, fill),
+          el('span', { className: 'gptb-health-val' }, `${dim.score}/${dim.maxScore}`)
+        )
+      );
+    }
+
+    const chartWrap = this.buildForecastChart(forecast);
+
+    return el(
+      'div',
+      { className: 'gptb-card', 'data-role': 'forecast-card' },
+      el(
+        'div',
+        { className: 'gptb-card-header' },
+        el('h3', { className: 'gptb-card-title' }, 'Quota Forecast & Library Health'),
+        el('span', { className: trendBadgeClass, 'data-role': 'forecast-trend' }, forecast.trendDirection)
+      ),
+      el('div', { className: 'gptb-grid-3' }, burnMetric, fillMetric, healthMetric),
+      chartWrap,
+      healthList
+    );
+  }
+
+  private buildForecastChart(forecast: QuotaForecastReport): HTMLElement {
+    const series = forecast.monthlySeries.slice(-12);
+    const width = 600;
+    const height = 94;
+    const padLeft = 10;
+    const padRight = 10;
+    const padTop = 8;
+    const padBottom = 18;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    const svg = svgEl('svg', {
+      class: 'gptb-chart-svg',
+      viewBox: `0 0 ${width} ${height}`,
+      role: 'img',
+      'aria-label': '12-Month Storage Burn Rate Bar Chart',
+      'data-role': 'forecast-chart',
+    });
+
+    svg.appendChild(
+      svgEl('line', {
+        class: 'gptb-chart-axis',
+        x1: padLeft,
+        y1: padTop + plotH,
+        x2: width - padRight,
+        y2: padTop + plotH,
+      })
+    );
+
+    const maxBytes = series.reduce((max, pt) => (pt.bytes > max ? pt.bytes : max), 0);
+
+    if (series.length === 0) {
+      svg.appendChild(
+        svgEl(
+          'text',
+          {
+            class: 'gptb-chart-label',
+            x: width / 2,
+            y: padTop + plotH / 2,
+            'text-anchor': 'middle',
+          },
+          'No monthly burn history yet'
+        )
+      );
+    } else {
+      const slotW = plotW / series.length;
+      const barW = Math.max(8, Math.min(34, slotW * 0.64));
+      const scaleMax = Math.max(1, maxBytes);
+
+      series.forEach((pt, idx) => {
+        const rawH = pt.bytes > 0 ? Math.max(3, (pt.bytes / scaleMax) * plotH) : 1;
+        const barX = padLeft + idx * slotW + (slotW - barW) / 2;
+        const barY = padTop + plotH - rawH;
+        const shortMonth = pt.month.length >= 7 ? pt.month.slice(2, 7) : pt.month;
+
+        const rect = svgEl(
+          'rect',
+          {
+            class: 'gptb-chart-bar',
+            x: barX.toFixed(1),
+            y: barY.toFixed(1),
+            width: barW.toFixed(1),
+            height: rawH.toFixed(1),
+            rx: 3,
+            'data-month': pt.month,
+          },
+          svgEl(
+            'title',
+            undefined,
+            `${pt.month}: ${formatBytes(pt.bytes)} (${pt.itemCount} items · Video ${formatBytes(
+              pt.videoBytes
+            )} / Photo ${formatBytes(pt.photoBytes)})`
+          )
+        );
+        svg.appendChild(rect);
+
+        svg.appendChild(
+          svgEl(
+            'text',
+            {
+              class: 'gptb-chart-label',
+              x: (barX + barW / 2).toFixed(1),
+              y: height - 4,
+              'text-anchor': 'middle',
+            },
+            shortMonth
+          )
+        );
+      });
+    }
+
+    return el(
+      'div',
+      { className: 'gptb-chart-wrap' },
+      el(
+        'div',
+        { className: 'gptb-progress-meta' },
+        el('span', undefined, '12-Month Storage Burn Rate'),
+        el('span', undefined, maxBytes > 0 ? `Peak: ${formatBytes(maxBytes)}/mo` : '0 B recorded')
+      ),
+      svg
+    );
   }
 
   private buildIndexCard(): HTMLElement {
@@ -227,8 +443,29 @@ export class StorageDashboard {
 
   private buildRecipesCard(): HTMLElement {
     const grid = el('div', { className: 'gptb-grid-2', 'data-role': 'recipes-grid' });
+    const recByRecipeId = new Map(
+      (this.forecast?.recommendations ?? []).map((rec) => [rec.recipeId, rec])
+    );
 
     for (const recipe of this.recipes) {
+      const rec = recByRecipeId.get(recipe.id);
+      const impactBadge =
+        rec && rec.reclaimableBytes > 0
+          ? el(
+              'span',
+              {
+                className:
+                  rec.priority === 'high'
+                    ? 'gptb-badge gptb-badge-warn'
+                    : 'gptb-badge gptb-badge-success',
+                'data-recipe-impact': recipe.id,
+              },
+              rec.extraRunwayMonths != null
+                ? `${formatBytes(rec.reclaimableBytes)} · +${rec.extraRunwayMonths} mo`
+                : formatBytes(rec.reclaimableBytes)
+            )
+          : null;
+
       const btn = el(
         'button',
         {
@@ -247,7 +484,8 @@ export class StorageDashboard {
           'div',
           { className: 'gptb-row' },
           el('span', { className: 'gptb-badge gptb-badge-accent' }, recipe.source),
-          el('span', { className: 'gptb-badge' }, recipe.suggestedAction)
+          el('span', { className: 'gptb-badge' }, recipe.suggestedAction),
+          impactBadge
         )
       );
 

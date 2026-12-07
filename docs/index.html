@@ -702,9 +702,9 @@
 
       .gallery-mobile-row {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 320px));
+        grid-template-columns: repeat(3, minmax(0, 300px));
         justify-content: center;
-        gap: 22px;
+        gap: 18px;
         margin-top: 20px;
       }
 
@@ -796,7 +796,7 @@
         <a class="brand" href="#">
           <img src="./assets/brand/logo.svg" alt="Google Photos Toolbox" />
           <span>Google Photos Toolbox</span>
-          <span class="ver-pill">v1.1.0</span>
+          <span class="ver-pill">v2.0.0</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="#live-benchmark">Live Benchmark</a>
@@ -870,7 +870,7 @@
                 <div class="stat-label">Visual &amp; Exact Duplicates</div>
               </div>
               <div class="stat-box">
-                <div class="stat-val" id="stat-bundle">55.0 KB</div>
+                <div class="stat-val" id="stat-bundle">81.6 KB</div>
                 <div class="stat-label">Gzipped Userscript Size</div>
               </div>
             </div>
@@ -948,34 +948,34 @@
               <div class="bar-item">
                 <div class="bar-header">
                   <span>1. Repeat Multi-Filter Query (50,000 items, 9 filters, 80 ms RTT floor)</span>
-                  <span class="speedup-badge" id="bar-repeat-badge">1,875.6× faster (ARM64) · 1,417.5× (x86_64)</span>
+                  <span class="speedup-badge" id="bar-repeat-badge">3,327.1× faster (ARM64) · 2,160.5× (x86_64)</span>
                 </div>
                 <div class="bar-row">
                   <span>GPTK v3.3.1</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val" id="bar-repeat-legacy">8,346.76 ms</span>
+                  <span class="bar-val" id="bar-repeat-legacy">8,340.33 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>Toolbox</span>
                   <div class="bar-track"><div class="bar-fill gptb" style="width: 1.5%;"></div></div>
-                  <span class="bar-val" id="bar-repeat-gptb">4.45 ms</span>
+                  <span class="bar-val" id="bar-repeat-gptb">2.51 ms</span>
                 </div>
               </div>
 
               <div class="bar-item">
                 <div class="bar-header">
                   <span>2. Pure CPU Multi-Filter Pipeline (50,000 items, 9 filters)</span>
-                  <span class="speedup-badge" id="bar-cpu-badge">14.1× faster (x86_64) · 6.0× (ARM64)</span>
+                  <span class="speedup-badge" id="bar-cpu-badge">12.1× faster (x86_64) · 8.1× (ARM64)</span>
                 </div>
                 <div class="bar-row">
                   <span>GPTK Multi-Pass</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val" id="bar-cpu-legacy">83.42 ms</span>
+                  <span class="bar-val" id="bar-cpu-legacy">46.84 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>Toolbox Fused</span>
-                  <div class="bar-track"><div class="bar-fill gptb" style="width: 7.1%;"></div></div>
-                  <span class="bar-val" id="bar-cpu-gptb">5.93 ms</span>
+                  <div class="bar-track"><div class="bar-fill gptb" style="width: 8.3%;"></div></div>
+                  <span class="bar-val" id="bar-cpu-gptb">3.87 ms</span>
                 </div>
               </div>
 
@@ -1061,21 +1061,21 @@
                 <tbody>
                   <tr>
                     <td>Repeat 9-Filter Query (50k items)</td>
-                    <td>8,346.76 ms &rarr; <strong>4.45 ms</strong></td>
-                    <td>8,403.42 ms &rarr; <strong>5.93 ms</strong></td>
-                    <td><strong>1,875.6× / 1,417.5×</strong> (zero RTT)</td>
+                    <td>8,340.33 ms &rarr; <strong>2.51 ms</strong></td>
+                    <td>8,366.84 ms &rarr; <strong>3.87 ms</strong></td>
+                    <td><strong>3,327.1× / 2,160.5×</strong> (zero RTT)</td>
                   </tr>
                   <tr>
                     <td>Pure CPU Multi-Filter (50k items)</td>
-                    <td>26.76 ms &rarr; <strong>4.45 ms</strong></td>
-                    <td>83.42 ms &rarr; <strong>5.93 ms</strong></td>
-                    <td><strong>6.0× / 14.1×</strong> (exact parity)</td>
+                    <td>20.33 ms &rarr; <strong>2.51 ms</strong></td>
+                    <td>46.84 ms &rarr; <strong>3.87 ms</strong></td>
+                    <td><strong>8.1× / 12.1×</strong> (exact parity)</td>
                   </tr>
                   <tr>
                     <td>Similarity Clustering (10k @ 0.95)</td>
-                    <td>292.48 ms &rarr; <strong>24.11 ms</strong></td>
-                    <td>517.47 ms &rarr; <strong>95.96 ms</strong></td>
-                    <td><strong>12.1× / 5.4×</strong> (100% parity)</td>
+                    <td>198.54 ms &rarr; <strong>15.51 ms</strong></td>
+                    <td>297.72 ms &rarr; <strong>38.36 ms</strong></td>
+                    <td><strong>12.8× / 7.8×</strong> (100% parity)</td>
                   </tr>
                   <tr>
                     <td>Album Ordering (1,000 items)</td>
@@ -1148,6 +1148,13 @@
               </figcaption>
             </figure>
             <figure class="gallery-card">
+              <img src="./assets/screenshots/desktop-pro-tools.png" alt="Desktop v2.0 Pro Tools Suite (Migration Bridge, Takeout Reconciler, Duplicate Merge, Shared Quota Audit)" loading="lazy" />
+              <figcaption>
+                <strong>v2.0 Pro Tools Suite</strong>
+                Export Immich/PhotoPrism manifests, reconcile Takeout metadata diffs, run non-lossy duplicate merges, and audit shared quota hogs.
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
               <img src="./assets/screenshots/showcase-hero.png" alt="Interactive 50,000-Photo Showcase Site and Live CPU Benchmark" loading="lazy" />
               <figcaption>
                 <strong>Interactive 50k Sandbox &amp; Live Benchmark</strong>
@@ -1160,14 +1167,21 @@
               <img src="./assets/screenshots/mobile-bottom-sheet.png" alt="Mobile Touch Bottom Sheet Storage Dashboard (390x844)" loading="lazy" />
               <figcaption>
                 <strong>Mobile Bottom Sheet (390×844)</strong>
-                Zero horizontal overflow, safe-area inset padding, horizontal swipeable tabs, and 44px+ touch targets.
+                Live quota meter, 12-month burn-rate forecast, safe-area padding, and 44px+ touch targets.
               </figcaption>
             </figure>
             <figure class="gallery-card">
               <img src="./assets/screenshots/mobile-filter-preview.png" alt="Mobile Filter & Dry-Run Preview Results (390x844)" loading="lazy" />
               <figcaption>
                 <strong>Mobile Dry-Run Preview</strong>
-                Space Hogs recipe filtering 50,000 items right inside a phone-sized viewport with sticky Stop/Progress bar.
+                Space Hogs filtering 50,000 items in ~38 ms with 2-column preview cards above the sticky Stop bar.
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/mobile-pro-tools.png" alt="Mobile Shared-Library Quota Audit & Pro Tools (390x844)" loading="lazy" />
+              <figcaption>
+                <strong>Mobile Pro Tools &amp; Shared Audit</strong>
+                Audit invisible shared-album quota hogs, export Immich manifests, or reconcile Takeout diffs right from your phone.
               </figcaption>
             </figure>
           </div>
@@ -1406,31 +1420,31 @@
           </div>
           <div class="feature-grid">
             <div class="feature-card">
-              <h3>Local IndexedDB Delta Index</h3>
+              <h3>Migration Bridge (Immich / PhotoPrism)</h3>
               <p>
-                Syncs your timeline once, caches extended metadata and perceptual hashes per Google
-                account, and pulls only new items on subsequent visits.
+                Export your local index as a complete Immich v1 manifest + Node album-sync script,
+                ExifTool <code>-json=</code> PhotoPrism sidecars, or formula-safe portable CSV/JSON.
               </p>
             </div>
             <div class="feature-card">
-              <h3>Smart Storage Recipes</h3>
+              <h3>Takeout Reconciliation &amp; Cloud Fixer</h3>
               <p>
-                One-click filters for Space Hogs (&gt;10 MB consuming quota), Large Videos,
-                Screenshots &amp; PNGs, Non-Owned Shared Media, Missing GPS, and Partial Uploads.
+                Import <code>google-takeout-metadata-fixer</code>, ExifTool JSON, or Takeout sidecars,
+                diff local corrected dates against cloud dates, and batch-fix via 20× multiplexed RPCs.
               </p>
             </div>
             <div class="feature-card">
-              <h3>MIH Visual &amp; Exact Deduplication</h3>
+              <h3>Non-Lossy Duplicate Merge</h3>
               <p>
-                64-bit dHash Multi-Index Hashing finds burst shots and re-compressed duplicates with
-                exact mathematical parity to O(n²) brute force — automatically picking the highest-quality keeper.
+                Unions loser captions, favorites, and album memberships onto the highest-quality keeper
+                first — strictly sparing losers if any metadata write fails.
               </p>
             </div>
             <div class="feature-card">
-              <h3>Date Restorer (<code>gptk-date-restorer</code>)</h3>
+              <h3>Quota Forecasting &amp; Shared Audit</h3>
               <p>
-                Import standard JSON date-fix tuples with built-in account verification, resumable
-                checkpoints, and 20× multiplexed <code>DaSgWe</code> writes.
+                12-month burn-rate sparkline, projected fill date, dynamic <code>+months runway</code>
+                recommendations, 5-dimension Library Health Score, and shared-album invisible hog audit.
               </p>
             </div>
             <div class="feature-card">
@@ -1441,10 +1455,10 @@
               </p>
             </div>
             <div class="feature-card">
-              <h3>Console &amp; AI Automation API</h3>
+              <h3>Chrome Web Store MV3 &amp; Privacy</h3>
               <p>
-                Programmatically query your local index or run dry-runs from DevTools via
-                <code>window.gptb</code> (plus backwards-compatible <code>window.gptkApi</code> hooks).
+                Least-privilege <code>activeTab</code> + <code>scripting</code> manifest, zero remote code,
+                and hosted <a href="./privacy.html">Privacy Policy</a> verified by automated CWS compliance tests.
               </p>
             </div>
           </div>
@@ -1482,7 +1496,8 @@
     <footer>
       <div class="container footer-inner">
         <div>
-          <strong>Google Photos Toolbox</strong> · MIT License · Built by
+          <strong>Google Photos Toolbox v2.0</strong> · MIT License ·
+          <a href="./privacy.html">Privacy Policy</a> · Built by
           <a href="https://github.com/muhib-karim" target="_blank" rel="noopener">Muhib Karim</a>
         </div>
         <div>

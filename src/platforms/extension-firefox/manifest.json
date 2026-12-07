@@ -3,9 +3,11 @@
   "name": "Google Photos Toolbox",
   "short_name": "Photos Toolbox",
   "version": "1.0.0",
-  "description": "Ultra-fast local indexer, bulk organizer, deduplicator, and date restorer for Google Photos on Firefox Desktop & Firefox for Android.",
+  "description": "Fast local indexer, bulk organizer, visual deduplicator, and date restorer for Google Photos on Firefox Desktop & Android.",
+  "homepage_url": "https://muhib-karim.github.io/google-photos-toolbox/",
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
@@ -14,6 +16,7 @@
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }

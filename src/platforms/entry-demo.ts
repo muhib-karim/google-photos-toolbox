@@ -64,17 +64,50 @@ const ALBUM_TITLES = [
 function generateSyntheticLibrary(count = 50_000): {
   items: MediaItem[];
   albums: Album[];
+  albumMembership: Map<string, Set<string>>;
   totalBytes: number;
   duplicateCount: number;
   quota: StorageQuota;
 } {
   const rng = makeRng(0x5074_0b01);
   const now = Date.now();
-  const sixYearsMs = 6 * 365 * 24 * 3600 * 1000;
+  const nowDate = new Date(now);
+  const nowYear = nowDate.getUTCFullYear();
+  const nowMonth = nowDate.getUTCMonth();
+
+  // Build 12 calendar-month UTC windows with a realistic accelerating video burn-rate
+  const monthWeights = [0.58, 0.62, 0.66, 0.70, 0.74, 0.78, 0.84, 0.90, 0.96, 1.26, 1.42, 1.58];
+  const totalMonthWeight = monthWeights.reduce((acc, w) => acc + w, 0);
+  const cumulativeMonthWeights: number[] = [];
+  const monthWindows: Array<{ start: number; end: number; videoRate: number; fourKRate: number }> = [];
+  let accW = 0;
+  for (let m = 0; m < 12; m++) {
+    accW += monthWeights[m] / totalMonthWeight;
+    cumulativeMonthWeights.push(accW);
+    const offset = 11 - m;
+    const start = Date.UTC(nowYear, nowMonth - offset, 1);
+    const nextStart = Date.UTC(nowYear, nowMonth - offset + 1, 1);
+    const end = offset === 0 ? Math.max(start, now - 60_000) : nextStart - 1000;
+    monthWindows.push({
+      start,
+      end,
+      videoRate: 0.11 + (m / 11) * 0.12,
+      fourKRate: m >= 9 ? 0.56 : 0.38,
+    });
+  }
+  const twelveMonthsStart = monthWindows[0].start;
+  const olderSpanMs = 5 * 365 * 24 * 3600 * 1000;
+
   const items: MediaItem[] = new Array(count);
   let totalBytes = 0;
   let consumingBytes = 0;
   let duplicateCount = 0;
+
+  // Deterministic album membership across all 20 albums (~3,100 items, incl. shared quota hogs)
+  const albumMembership = new Map<string, Set<string>>();
+  for (let a = 0; a < ALBUM_TITLES.length; a++) {
+    albumMembership.set(`ALB_DEMO_${a}`, new Set<string>());
+  }
 
   // Pre-seed 400 burst-shot duplicate bases so similarity & exact duplicate filters showcase real clusters
   const dupClusterCount = 400;
@@ -87,18 +120,38 @@ function generateSyntheticLibrary(count = 50_000): {
 
   for (let i = 0; i < count; i++) {
     const r = rng();
-    const isVideo = r < 0.12;
-    const isLive = !isVideo && r < 0.2;
-    const isScreenshot = !isVideo && !isLive && r < 0.34;
+    const inRecentYear = rng() < 0.36;
+    let ts: number;
+    let videoRate = 0.11;
+    let fourKRate = 0.36;
+    if (inRecentYear) {
+      const pick = rng();
+      let m = 11;
+      for (let k = 0; k < 12; k++) {
+        if (pick <= cumulativeMonthWeights[k]) {
+          m = k;
+          break;
+        }
+      }
+      const win = monthWindows[m];
+      ts = Math.floor(win.start + rng() * Math.max(1, win.end - win.start));
+      videoRate = win.videoRate;
+      fourKRate = win.fourKRate;
+    } else {
+      ts = Math.floor(twelveMonthsStart - 1000 - rng() * olderSpanMs);
+    }
+
+    let isVideo = r < videoRate;
+    const isLive = !isVideo && r < videoRate + 0.08;
+    const isScreenshot = !isVideo && !isLive && r < videoRate + 0.22;
     const isArchived = rng() < 0.08;
-    const isFavorite = rng() < 0.06;
-    const isOwned = rng() > 0.07;
-    const takesUpSpace = rng() < 0.68;
-    const isOriginalQuality = takesUpSpace ? rng() < 0.72 : rng() < 0.35;
+    let isFavorite = rng() < 0.06;
+    let isOwned = rng() > 0.07;
+    let takesUpSpace = inRecentYear ? rng() < 0.82 : rng() < 0.58;
+    let isOriginalQuality = takesUpSpace ? rng() < 0.74 : rng() < 0.35;
     const isPartialUpload = rng() < 0.004;
 
-    const ts = Math.floor(now - rng() * sixYearsMs);
-    const createdTs = ts + Math.floor(rng() * 3600_000);
+    let createdTs = ts + Math.floor(rng() * 3600_000);
     const dateObj = new Date(ts);
     const y = dateObj.getUTCFullYear();
     const mo = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
@@ -115,8 +168,8 @@ function generateSyntheticLibrary(count = 50_000): {
 
     if (isVideo) {
       fileName = `PXL_${y}${mo}${da}_${hh}${mm}${ss}.mp4`;
-      size = Math.floor((8 + rng() * 115) * 1024 * 1024);
-      resWidth = rng() < 0.4 ? 3840 : 1920;
+      size = Math.floor((10 + rng() * 115) * 1024 * 1024);
+      resWidth = rng() < fourKRate ? 3840 : 1920;
       resHeight = resWidth === 3840 ? 2160 : 1080;
       duration = Math.floor((4 + rng() * 210) * 1000);
     } else if (isScreenshot) {
@@ -133,41 +186,141 @@ function generateSyntheticLibrary(count = 50_000): {
       resHeight = rng() < 0.65 ? 3072 : 4032;
     }
 
-    // Assign perceptual hash (and inject near-duplicates & exact duplicates)
+    const hasGeo = rng() < 0.66;
+    const loc = hasGeo ? LOCATIONS[Math.floor(rng() * LOCATIONS.length)] : undefined;
+    let geoLocation = loc
+      ? {
+          name: loc.name,
+          coordinates: [
+            loc.lat + (rng() - 0.5) * 0.12,
+            loc.lng + (rng() - 0.5) * 0.12,
+          ] as [number, number],
+        }
+      : undefined;
+    let descriptionFull = i % 11 === 0 ? `Captured in ${loc?.name ?? 'studio'} — demo metadata` : '';
+
+    // Assign perceptual hash (and inject near-duplicates & exact duplicates with rich merge metadata)
     let w0 = (rng() * 0x100000000) >>> 0;
     let w1 = (rng() * 0x100000000) >>> 0;
     let dedupKey = `dk_${i.toString(36)}`;
+    const mediaKey = `AF1QipDemo${i.toString(36).padStart(8, '0')}`;
+
     if (i < dupClusterCount * 4) {
       const cid = Math.floor(i / 4);
       const member = i % 4;
       w0 = clusterWordA[cid];
       w1 = clusterWordB[cid];
-      if (member > 0) {
+
+      if (member === 0) {
+        if (cid === 0) {
+          // Flagship 148 MB 4K video duplicate so Canary cluster #1 always shows full metadata union
+          isVideo = true;
+          fileName = `PXL_${y}${mo}${da}_${hh}${mm}${ss}_HARBOUR_4K.mp4`;
+          size = 148 * 1024 * 1024;
+          resWidth = 3840;
+          resHeight = 2160;
+          duration = 142_000;
+          takesUpSpace = true;
+          isOriginalQuality = true;
+          isFavorite = false;
+          descriptionFull = '';
+          geoLocation = undefined;
+        } else if (cid < 60) {
+          // Tier 1 (60 pairs): leader is guaranteed winner with empty caption & missing album
+          takesUpSpace = true;
+          isOriginalQuality = true;
+          isFavorite = false;
+          descriptionFull = '';
+          if (cid % 2 === 0) geoLocation = undefined;
+        } else if (cid < 110) {
+          // Tier 2 (50 pairs): leader carries caption & album, while exact dup carries Favorite
+          takesUpSpace = true;
+          isOriginalQuality = true;
+          isFavorite = false;
+          descriptionFull = `Family archive memory in ${loc?.name ?? 'Tokyo, Japan'} — preserved caption #${cid}`;
+          albumMembership.get(`ALB_DEMO_${cid % 15}`)?.add(mediaKey);
+        } else if (cid < 155) {
+          // Tier 3 (45 pairs): leader has empty description & isFavorite=false; dup carries desc + favorite + album
+          takesUpSpace = true;
+          isOriginalQuality = true;
+          isFavorite = false;
+          descriptionFull = '';
+        }
+      } else {
         // Flip 1..2 bits for realistic near-duplicate burst shot
         w0 ^= 1 << (member * 5);
         if (member === 3) {
-          // Make every 4th member share filename+size+resolution as an exact duplicate sample
           const leader = items[cid * 4];
           if (leader) {
             fileName = leader.fileName ?? fileName;
             size = leader.size ?? size;
             resWidth = leader.resWidth ?? resWidth;
             resHeight = leader.resHeight ?? resHeight;
-            dedupKey = leader.dedupKey;
+            duration = leader.duration;
+            ts = leader.timestamp;
+            createdTs = leader.creationTimestamp;
+            takesUpSpace = leader.takesUpSpace ?? true;
+            isOriginalQuality = leader.isOriginalQuality ?? true;
+            dedupKey = `dk_dup_${cid.toString(36)}`;
+
+            if (cid === 0) {
+              isFavorite = false;
+              descriptionFull = '4K aerial sunset over Sydney Harbour — annotated master caption';
+              geoLocation = { name: 'Sydney, Australia', coordinates: [-33.8688, 151.2093] };
+              albumMembership.get('ALB_DEMO_4')?.add(mediaKey);
+            } else if (cid < 60) {
+              // Loser carries rich caption, album membership, and GPS for winner metadata union
+              isFavorite = false;
+              const fallbackLoc = LOCATIONS[cid % LOCATIONS.length];
+              descriptionFull = `Captured in ${fallbackLoc.name} — curated album caption #${cid}`;
+              geoLocation = { name: fallbackLoc.name, coordinates: [fallbackLoc.lat, fallbackLoc.lng] };
+              albumMembership.get(`ALB_DEMO_${cid % 15}`)?.add(mediaKey);
+            } else if (cid < 110) {
+              // Favorited copy ranks winner in compareItemQuality & inherits leader's caption + album
+              isFavorite = true;
+              descriptionFull = '';
+            } else if (cid < 155) {
+              isFavorite = true;
+              const fallbackLoc = LOCATIONS[cid % LOCATIONS.length];
+              descriptionFull = `Starred duplicate from ${fallbackLoc.name} — shared album note #${cid}`;
+              albumMembership.get(`ALB_DEMO_${cid % 15}`)?.add(mediaKey);
+            }
           }
         }
         duplicateCount++;
       }
+    } else if (i < dupClusterCount * 4 + 2_950) {
+      // Assign ~2,950 non-duplicate items deterministically across the 20 albums
+      const rel = i - dupClusterCount * 4;
+      if (rel < 1_650) {
+        // Private albums ALB_DEMO_0..14 (~110 items each)
+        albumMembership.get(`ALB_DEMO_${rel % 15}`)?.add(mediaKey);
+      } else {
+        // Shared albums ALB_DEMO_15..19 (~260 items each, with cross-album overlap & non-owned quota hogs)
+        const sharedRel = rel - 1_650;
+        const primaryShared = 15 + (sharedRel % 5);
+        albumMembership.get(`ALB_DEMO_${primaryShared}`)?.add(mediaKey);
+        if (sharedRel % 14 === 0) {
+          const secondaryShared = 15 + ((sharedRel + 1) % 5);
+          albumMembership.get(`ALB_DEMO_${secondaryShared}`)?.add(mediaKey);
+        }
+        // Make shared albums showcase realistic quota hogs (consuming + non-owned original quality)
+        if (sharedRel % 10 < 8) {
+          takesUpSpace = true;
+          isOriginalQuality = sharedRel % 4 !== 0;
+        }
+        if (sharedRel % 10 < 4) {
+          isOwned = false;
+        }
+      }
     }
 
-    const hasGeo = rng() < 0.66;
-    const loc = hasGeo ? LOCATIONS[Math.floor(rng() * LOCATIONS.length)] : undefined;
     const spaceTaken = takesUpSpace ? size : 0;
     totalBytes += size;
     consumingBytes += spaceTaken;
 
     items[i] = {
-      mediaKey: `AF1QipDemo${i.toString(36).padStart(8, '0')}`,
+      mediaKey,
       dedupKey,
       timestamp: ts,
       creationTimestamp: createdTs,
@@ -182,43 +335,140 @@ function generateSyntheticLibrary(count = 50_000): {
       isOwned,
       isPartialUpload,
       fileName,
-      descriptionFull: i % 11 === 0 ? `Captured in ${loc?.name ?? 'studio'} — demo metadata` : '',
+      descriptionFull,
       size,
       takesUpSpace,
       spaceTaken,
       isOriginalQuality,
       enrichedAt: now,
       dHashHex: wordsToHex(new Uint32Array([w0, w1])),
-      geoLocation: loc
-        ? {
-            name: loc.name,
-            coordinates: [
-              loc.lat + (rng() - 0.5) * 0.12,
-              loc.lng + (rng() - 0.5) * 0.12,
-            ],
-          }
-        : undefined,
+      geoLocation,
     };
   }
 
   // Sort newest first just like Google Photos timeline
   items.sort((a, b) => b.timestamp - a.timestamp);
 
-  const albums: Album[] = ALBUM_TITLES.map((title, idx) => ({
-    mediaKey: `ALB_DEMO_${idx}`,
-    title,
-    itemCount: 35 + ((idx * 97) % 850),
-    isShared: title.startsWith('Shared:'),
-    creationTimestamp: now - (idx + 1) * 30 * 24 * 3600 * 1000,
-  }));
+  const albums: Album[] = ALBUM_TITLES.map((title, idx) => {
+    const albumKey = `ALB_DEMO_${idx}`;
+    return {
+      mediaKey: albumKey,
+      title,
+      itemCount: albumMembership.get(albumKey)?.size ?? 0,
+      isShared: title.startsWith('Shared:'),
+      creationTimestamp: now - (idx + 1) * 30 * 24 * 3600 * 1000,
+    };
+  });
 
   const quota: StorageQuota = {
     usedByGPhotos: consumingBytes,
-    totalUsed: Math.floor(consumingBytes * 1.12),
-    totalAvailable: Math.max(Math.floor(consumingBytes * 1.35), 200 * 1024 * 1024 * 1024),
+    totalUsed: Math.floor(consumingBytes * 1.09),
+    totalAvailable: Math.max(Math.floor(consumingBytes * 1.28), 200 * 1024 * 1024 * 1024),
   };
 
-  return { items, albums, totalBytes, duplicateCount, quota };
+  return { items, albums, albumMembership, totalBytes, duplicateCount, quota };
+}
+
+function formatExifWallTime(tsMs: number, tzOffsetSec: number): string {
+  const d = new Date(tsMs + tzOffsetSec * 1000);
+  const y = String(d.getUTCFullYear()).padStart(4, '0');
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${y}:${mo}:${da} ${hh}:${mm}:${ss}`;
+}
+
+function buildSampleTakeoutJson(items: readonly MediaItem[]): string {
+  const nameCounts = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    const fn = items[i].fileName?.trim().toLowerCase();
+    if (fn) nameCounts.set(fn, (nameCounts.get(fn) ?? 0) + 1);
+  }
+
+  const picked: MediaItem[] = [];
+  let missingDescItem: MediaItem | undefined;
+  for (let i = 0; i < items.length && (picked.length < 10 || !missingDescItem); i++) {
+    const it = items[i];
+    const fn = it.fileName?.trim();
+    if (!fn || (nameCounts.get(fn.toLowerCase()) ?? 0) !== 1) continue;
+    if (!Number.isFinite(it.timestamp) || it.timestamp <= 0) continue;
+    if (!missingDescItem && (!it.descriptionFull || it.descriptionFull.trim().length === 0) && picked.length >= 10) {
+      missingDescItem = it;
+      continue;
+    }
+    if (picked.length < 10) {
+      picked.push(it);
+    }
+  }
+
+  const tzSec = 36_000; // +10:00 matching synthetic timezoneOffset (36_000_000 ms)
+  const shiftDeltasSec = [
+    -3 * 3600,
+    -2 * 86_400,
+    -14 * 86_400,
+    -45 * 86_400,
+    -90 * 86_400,
+    -180 * 86_400,
+    -240 * 86_400,
+    -365 * 86_400,
+  ];
+
+  const entries: Array<Record<string, unknown>> = [];
+
+  // 8 entries with shifted DateTimeOriginal mismatches
+  for (let k = 0; k < 8 && k < picked.length; k++) {
+    const it = picked[k];
+    const correctedMs = it.timestamp + shiftDeltasSec[k] * 1000;
+    const year = new Date(correctedMs).getUTCFullYear();
+    const record: Record<string, unknown> = {
+      SourceFile: `Takeout/Google Photos/Photos from ${year}/${it.fileName}`,
+      FileName: it.fileName,
+      DateTimeOriginal: formatExifWallTime(correctedMs, tzSec),
+      OffsetTimeOriginal: '+10:00',
+    };
+    if (!it.geoLocation) {
+      record.GPSLatitude = -33.8688;
+      record.GPSLongitude = 151.2093;
+    }
+    entries.push(record);
+  }
+
+  // 2 entries already matching cloud timestamps
+  for (let k = 8; k < 10 && k < picked.length; k++) {
+    const it = picked[k];
+    const year = new Date(it.timestamp).getUTCFullYear();
+    entries.push({
+      SourceFile: `Takeout/Google Photos/Photos from ${year}/${it.fileName}`,
+      FileName: it.fileName,
+      DateTimeOriginal: formatExifWallTime(it.timestamp, tzSec),
+      OffsetTimeOriginal: '+10:00',
+    });
+  }
+
+  // 1 entry matching timestamp with missing cloud description (backfill candidate)
+  if (missingDescItem) {
+    const year = new Date(missingDescItem.timestamp).getUTCFullYear();
+    entries.push({
+      SourceFile: `Takeout/Google Photos/Photos from ${year}/${missingDescItem.fileName}`,
+      FileName: missingDescItem.fileName,
+      DateTimeOriginal: formatExifWallTime(missingDescItem.timestamp, tzSec),
+      OffsetTimeOriginal: '+10:00',
+      ImageDescription: 'Restored EXIF caption from Takeout sidecar — Sydney Harbour twilight',
+    });
+  }
+
+  // 1 unmatched local-only file
+  entries.push({
+    SourceFile: 'Takeout/Google Photos/Photos from 2019/IMG_20190814_UNMATCHED_TAKEOUT.jpg',
+    FileName: 'IMG_20190814_UNMATCHED_TAKEOUT.jpg',
+    DateTimeOriginal: '2019:08:14 18:42:10',
+    OffsetTimeOriginal: '+10:00',
+    ImageDescription: 'Local Takeout file not present in Google Photos cloud library',
+  });
+
+  return JSON.stringify(entries, null, 2);
 }
 
 /**
@@ -281,7 +531,7 @@ function bruteForceCluster64(words: Uint32Array, count: number, maxDist: number)
 }
 
 async function initDemo(): Promise<void> {
-  const version = typeof __GPTB_VERSION__ === 'string' ? __GPTB_VERSION__ : '1.0.0';
+  const version = typeof __GPTB_VERSION__ === 'string' ? __GPTB_VERSION__ : '2.0.0';
 
   setSessionOverride({
     account: 'demo@photos.sandbox',
@@ -292,7 +542,10 @@ async function initDemo(): Promise<void> {
     pathname: '/',
   });
 
-  const { items, albums, totalBytes, duplicateCount, quota } = generateSyntheticLibrary(50_000);
+  const { items, albums, albumMembership, totalBytes, duplicateCount, quota } =
+    generateSyntheticLibrary(50_000);
+  const sampleTakeoutJson = buildSampleTakeoutJson(items);
+  const byMediaKey = new Map(items.map((it) => [it.mediaKey, it]));
 
   const store = new LibraryIndexStore('demo@photos.sandbox', { forceMemory: true });
   await store.init();
@@ -305,11 +558,19 @@ async function initDemo(): Promise<void> {
   const api = new PhotosApiClient();
   api.getAlbums = async () => ({ items: albums });
   api.getStorageQuota = async () => quota;
-  api.getAlbumPage = async (albumKey) => ({
-    mediaKey: albumKey,
-    title: albums.find((a) => a.mediaKey === albumKey)?.title ?? 'Demo Album',
-    items: items.slice(0, 120),
-  });
+  api.getAlbumPage = async (albumKey) => {
+    const memberKeys = albumMembership.get(albumKey);
+    const albumItems = memberKeys
+      ? Array.from(memberKeys)
+          .map((k) => byMediaKey.get(k))
+          .filter((it): it is MediaItem => it !== undefined)
+      : items.slice(0, 120);
+    return {
+      mediaKey: albumKey,
+      title: albums.find((a) => a.mediaKey === albumKey)?.title ?? 'Demo Album',
+      items: albumItems,
+    };
+  };
   api.getTrashItems = async () => ({ items: items.slice(0, 35) });
   api.getFavoriteItems = async () => ({ items: items.filter((i) => i.isFavorite).slice(0, 500) });
   api.search = async (q) => {
@@ -328,15 +589,64 @@ async function initDemo(): Promise<void> {
   const stubMethods = [
     'addItemsToAlbum', 'addItemsToSharedAlbum', 'removeItemsFromAlbum', 'removeItemsFromSharedAlbum',
     'setAlbumItemOrder', 'moveItemsToTrash', 'restoreFromTrash', 'setArchive', 'setFavorite',
-    'moveToLockedFolder', 'removeFromLockedFolder', 'setItemsTimestamp', 'setItemGeoData', 'deleteItemGeoData',
+    'moveToLockedFolder', 'removeFromLockedFolder', 'setItemGeoData', 'deleteItemGeoData',
   ] as const satisfies ReadonlyArray<keyof PhotosApiClient>;
   for (const method of stubMethods) {
     (api as unknown as Record<string, () => Promise<{ ok: boolean }>>)[method] = okStub;
   }
-  api.getBatchMediaInfo = async (keys) => {
-    const byKey = new Map(items.map((it) => [it.mediaKey, it]));
-    return keys.map((k) => {
-      const it = byKey.get(k);
+  const byDedupKey = new Map(items.map((it) => [it.dedupKey, it]));
+  api.getItemInfo = async (mediaKey) => {
+    const it = byMediaKey.get(mediaKey);
+    return {
+      mediaKey,
+      dedupKey: it?.dedupKey,
+      timestamp: it?.timestamp,
+      timezoneOffset: it?.timezoneOffset,
+      creationTimestamp: it?.creationTimestamp,
+      resWidth: it?.resWidth,
+      resHeight: it?.resHeight,
+      descriptionFull: it?.descriptionFull,
+    };
+  };
+  api.getItemInfoExt = async (mediaKey) => {
+    const it = byMediaKey.get(mediaKey);
+    return {
+      mediaKey,
+      dedupKey: it?.dedupKey,
+      fileName: it?.fileName,
+      descriptionFull: it?.descriptionFull,
+      timestamp: it?.timestamp,
+      timezoneOffset: it?.timezoneOffset,
+      creationTimestamp: it?.creationTimestamp,
+      size: it?.size,
+      takesUpSpace: it?.takesUpSpace,
+      spaceTaken: it?.spaceTaken,
+      isOriginalQuality: it?.isOriginalQuality,
+      source: [null, null],
+    };
+  };
+  api.getPartnerSharedMedia = async () => ({
+    items: items
+      .filter((i) => i.isOwned === false)
+      .slice(0, 120)
+      .map((i) => ({ ...i, isLivePhoto: Boolean(i.isLivePhoto) })),
+  });
+  api.setItemsTimestamp = async (entries) => {
+    for (const e of entries) {
+      const it = byDedupKey.get(e.dedupKey);
+      if (it) {
+        it.timestamp = e.timestampSec * 1000;
+        it.timezoneOffset = e.timezoneSec;
+      }
+    }
+    return { ok: true };
+  };
+  api.setItemDescription = async () => ({ ok: true });
+  api.setItemsDescriptionBatch = async (entries) =>
+    entries.map((e) => ({ dedupKey: e.dedupKey, rpcid: 'AQNOFd', ok: true }));
+  api.getBatchMediaInfo = async (keys) =>
+    keys.map((k) => {
+      const it = byMediaKey.get(k);
       return {
         mediaKey: k,
         fileName: it?.fileName,
@@ -350,15 +660,19 @@ async function initDemo(): Promise<void> {
         isOriginalQuality: it?.isOriginalQuality ?? null,
       };
     });
-  };
 
-  const core = new ToolboxCore({ api, store });
+  const core = new ToolboxCore({
+    api,
+    store,
+    albumMembershipProvider: async () => albumMembership,
+  });
   core.attachGlobalApi();
 
   const app = new ToolboxApp(core, {
     version,
     buildTarget: 'demo-50k',
     demoMode: true,
+    sampleTakeoutProvider: () => sampleTakeoutJson,
   });
   app.mount(document.body);
 
@@ -557,6 +871,7 @@ async function initDemo(): Promise<void> {
     toggle: () => app.toggle(),
     setMobilePreview,
     runBenchmark,
+    sampleTakeoutJson,
     core,
     app,
   };
