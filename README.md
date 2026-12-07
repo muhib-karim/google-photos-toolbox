@@ -249,6 +249,6 @@ pnpm verify      # Full CI pipeline: typecheck + lint + test + build
 
 ## Credits & License
 
-Licensed under the [MIT License](LICENSE) © 2026 Muhib Karim.
+Licensed under the [MIT License](LICENSE) © 2026 Muhib Karim. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for upstream MIT attributions.
 
 Google Photos `batchexecute` RPC endpoint conventions and anonymized parser test fixtures in `tests/fixtures/parser/` are derived from [xob0t/Google-Photos-Toolkit](https://github.com/xob0t/Google-Photos-Toolkit) under the MIT License.
