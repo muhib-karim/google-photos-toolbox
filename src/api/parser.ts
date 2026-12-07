@@ -49,10 +49,6 @@ const SECONDARY_SOURCE_MAP: Readonly<Record<number, string>> = {
   3: 'ios',
 };
 
-function isArray(value: unknown): value is JsonArray {
-  return Array.isArray(value);
-}
-
 function asArray(value: unknown): JsonArray | undefined {
   return Array.isArray(value) ? value : undefined;
 }
@@ -61,18 +57,15 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Safe array element access supporting negative indices (like Array.prototype.at). */
+/** Safe array element access supporting negative indices via native Array.prototype.at. */
 function at(value: unknown, index: number): unknown {
-  if (!isArray(value)) return undefined;
-  const resolved = index < 0 ? value.length + index : index;
-  if (resolved < 0 || resolved >= value.length) return undefined;
-  return value[resolved];
+  return Array.isArray(value) ? value.at(index) : undefined;
 }
 
 /** Safe object key lookup for Google Photos extension maps (keyed by numeric protobuf tag strings). */
 function prop(value: unknown, key: string | number): unknown {
   if (isRecord(value)) return value[String(key)];
-  if (isArray(value) && typeof key === 'number') return at(value, key);
+  if (Array.isArray(value) && typeof key === 'number') return value.at(key);
   return undefined;
 }
 
@@ -94,30 +87,37 @@ function parseActor(data: unknown): Actor {
   };
 }
 
-function parseLibraryItem(itemData: unknown): MediaItem {
+function parseBaseMediaItem(itemData: unknown) {
   const media = at(itemData, 1);
+
+  return {
+    mediaKey: at(itemData, 0) as string,
+    thumb: at(media, 0) as string | undefined,
+    resWidth: at(media, 1) as number | undefined,
+    resHeight: at(media, 2) as number | undefined,
+    timestamp: at(itemData, 2) as number,
+    timezoneOffset: at(itemData, 4) as number | undefined,
+    creationTimestamp: at(itemData, 5) as number,
+    dedupKey: at(itemData, 3) as string,
+    duration: at(prop(at(itemData, -1), 76647426), 0) as number | undefined,
+  };
+}
+
+function parseLibraryItem(itemData: unknown): MediaItem {
   const ext = at(itemData, -1);
   const perms = asArray(at(itemData, 7));
   const geoBlock = at(prop(ext, 129168200), 1);
   const livePhotoBlock = prop(ext, 146008172);
 
   return {
-    mediaKey: at(itemData, 0) as string,
-    timestamp: at(itemData, 2) as number,
-    timezoneOffset: at(itemData, 4) as number | undefined,
-    creationTimestamp: at(itemData, 5) as number,
-    dedupKey: at(itemData, 3) as string,
-    thumb: at(media, 0) as string | undefined,
-    resWidth: at(media, 1) as number | undefined,
-    resHeight: at(media, 2) as number | undefined,
+    ...parseBaseMediaItem(itemData),
     isPartialUpload: at(at(itemData, 12), 0) === 20,
     isArchived: at(itemData, 13) as boolean | undefined,
     isFavorite: at(prop(ext, 163238866), 0) as boolean | undefined,
-    duration: at(prop(ext, 76647426), 0) as number | undefined,
     descriptionShort: at(prop(ext, 396644657), 0) as string | undefined,
     isLivePhoto: Boolean(livePhotoBlock),
     livePhotoDuration: at(livePhotoBlock, 1) as number | undefined,
-    isOwned: perms ? perms.filter((sub) => isArray(sub) && sub.includes(27)).length === 0 : false,
+    isOwned: perms ? !perms.some((sub) => Array.isArray(sub) && sub.includes(27)) : false,
     geoLocation: {
       coordinates: at(geoBlock, 0) as number[] | undefined,
       name: at(at(at(at(at(geoBlock, 4), 0), 1), 0), 0) as string | undefined,
@@ -201,23 +201,13 @@ function parseAlbumsPage(data: JsonArray): AlbumsPage {
 }
 
 function parsePartnerSharedItem(itemData: unknown): PartnerSharedItem {
-  const media = at(itemData, 1);
-  const ext = at(itemData, -1);
-  const livePhotoBlock = prop(ext, 146008172);
+  const livePhotoBlock = prop(at(itemData, -1), 146008172);
 
   return {
-    mediaKey: at(itemData, 0) as string,
-    thumb: at(media, 0) as string | undefined,
-    resWidth: at(media, 1) as number | undefined,
-    resHeight: at(media, 2) as number | undefined,
-    timestamp: at(itemData, 2) as number,
-    timezoneOffset: at(itemData, 4) as number | undefined,
-    creationTimestamp: at(itemData, 5) as number,
-    dedupKey: at(itemData, 3) as string,
+    ...parseBaseMediaItem(itemData),
     saved: at(at(at(itemData, 7), 3), 0) !== 20,
     isLivePhoto: Boolean(livePhotoBlock),
     livePhotoDuration: at(livePhotoBlock, 1) as number | undefined,
-    duration: at(prop(ext, 76647426), 0) as number | undefined,
   };
 }
 
@@ -232,22 +222,12 @@ function parsePartnerSharedItemsPage(data: JsonArray): PartnerSharedItemsPage {
 }
 
 function parseAlbumItem(itemData: unknown): MediaItem {
-  const media = at(itemData, 1);
-  const ext = at(itemData, -1);
-  const livePhotoBlock = prop(ext, 146008172);
+  const livePhotoBlock = prop(at(itemData, -1), 146008172);
 
   return {
-    mediaKey: at(itemData, 0) as string,
-    thumb: at(media, 0) as string | undefined,
-    resWidth: at(media, 1) as number | undefined,
-    resHeight: at(media, 2) as number | undefined,
-    timestamp: at(itemData, 2) as number,
-    timezoneOffset: at(itemData, 4) as number | undefined,
-    creationTimestamp: at(itemData, 5) as number,
-    dedupKey: at(itemData, 3) as string,
+    ...parseBaseMediaItem(itemData),
     isLivePhoto: Boolean(livePhotoBlock),
     livePhotoDuration: at(livePhotoBlock, 1) as number | undefined,
-    duration: at(prop(ext, 76647426), 0) as number | undefined,
   };
 }
 
@@ -273,19 +253,7 @@ function parseAlbumItemsPage(data: JsonArray): AlbumItemsPage {
 }
 
 function parseTrashItem(itemData: unknown): MediaItem {
-  const media = at(itemData, 1);
-
-  return {
-    mediaKey: at(itemData, 0) as string,
-    thumb: at(media, 0) as string | undefined,
-    resWidth: at(media, 1) as number | undefined,
-    resHeight: at(media, 2) as number | undefined,
-    timestamp: at(itemData, 2) as number,
-    timezoneOffset: at(itemData, 4) as number | undefined,
-    creationTimestamp: at(itemData, 5) as number,
-    dedupKey: at(itemData, 3) as string,
-    duration: at(prop(at(itemData, -1), 76647426), 0) as number | undefined,
-  };
+  return parseBaseMediaItem(itemData);
 }
 
 function parseTrashPage(data: JsonArray): TrashPage {
@@ -329,7 +297,7 @@ function parseItemInfoExt(data: JsonArray): ItemInfoExt {
   ];
 
   let owner: Actor | null = null;
-  if (isArray(sourceBlock) && sourceBlock.length > 0) {
+  if (Array.isArray(sourceBlock) && sourceBlock.length > 0) {
     owner = parseActor(at(at(sourceBlock, 3), 0) ?? at(at(sourceBlock, 4), 0));
   }
   if (!owner?.actorId) {
@@ -355,7 +323,7 @@ function parseItemInfoExt(data: JsonArray): ItemInfoExt {
     takesUpSpace: parseTakesUpSpace(at(storageBlock, 0)),
     spaceTaken: at(storageBlock, 1) as number | undefined,
     isOriginalQuality: parseIsOriginalQuality(at(storageBlock, 2)),
-    savedToYourPhotos: flags ? flags.filter((sub) => isArray(sub) && sub.includes(20)).length === 0 : false,
+    savedToYourPhotos: flags ? !flags.some((sub) => Array.isArray(sub) && sub.includes(20)) : false,
     owner,
     geoLocation: {
       coordinates: (at(at(root, 9), 0) ?? at(at(root, 13), 0)) as number[] | undefined,
@@ -428,20 +396,11 @@ function parseStorageQuota(data: JsonArray): StorageQuota {
 
 function parseRemoteMatch(itemData: unknown): RemoteMatch {
   const item = at(itemData, 1);
-  const media = at(item, 1);
 
   return {
     hash: at(itemData, 0) as string | undefined,
-    mediaKey: at(item, 0) as string | undefined,
-    thumb: at(media, 0) as string | undefined,
-    resWidth: at(media, 1) as number | undefined,
-    resHeight: at(media, 2) as number | undefined,
-    timestamp: at(item, 2) as number | undefined,
-    dedupKey: at(item, 3) as string | undefined,
-    timezoneOffset: at(item, 4) as number | undefined,
-    creationTimestamp: at(item, 5) as number | undefined,
-    duration: at(prop(at(item, -1), 76647426), 0) as number | undefined,
-    cameraInfo: at(media, 8),
+    ...parseBaseMediaItem(item),
+    cameraInfo: at(at(item, 1), 8),
   };
 }
 
@@ -488,7 +447,7 @@ const PARSER_REGISTRY: Readonly<Record<string, (data: JsonArray) => ParsedRpcRes
  * Returns `null` for nullish, non-array, empty, or unknown RPC payloads.
  */
 export function parseRpcResponse(data: unknown, rpcid: string): unknown {
-  if (!isArray(data) || data.length === 0) return null;
+  if (!Array.isArray(data) || data.length === 0) return null;
   const parserFn = PARSER_REGISTRY[rpcid];
   if (!parserFn) return null;
   return parserFn(data);

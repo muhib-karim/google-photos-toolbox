@@ -22,52 +22,68 @@ const EPOCH_MAX_MS = Date.UTC(2100, 0, 1, 0, 0, 0, 0); // 4102444800000
 
 const EXTENSION_RE = /\.[a-zA-Z][a-zA-Z0-9]{0,5}$/;
 
-// Pattern 1: ISO-8601 full datetime with optional fractional seconds & optional timezone
-const RE_ISO8601 =
-  /(?<!\d)((?:19|20)\d{2})-(\d{2})-(\d{2})[T ](\d{2})[:.-](\d{2})(?:[:.-](\d{2})(?:[.,](\d{1,9}))?)?(Z(?![a-zA-Z])|[+-]\d{2}:?\d{2})?(?!\d)/gi;
-
-// Pattern 2: Pixel / subsecond compact (PXL_YYYYMMDD_HHMMSSmmm, YYYYMMDD_HHMMSSmmm)
-const RE_COMPACT_MS =
-  /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_\- ](\d{2})(\d{2})(\d{2})(\d{3})(?!\d)/g;
-
-// Pattern 3: Compact date + time with separator (YYYYMMDD_HHMMSS, Screenshot_YYYYMMDD-HHMMSS)
-const RE_COMPACT_DT =
-  /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_\- T](\d{2})(\d{2})(\d{2})(?!\d)/g;
-
-// Pattern 4: Separated date + time (YYYY-MM-DD-HH-MM-SS, YYYY_MM_DD_HH_MM_SS, macOS "at", optional ms)
-const RE_SEPARATED_DT =
-  /(?<!\d)((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?:[-_ .T]| at )(\d{2})[-_.:](\d{2})[-_.:](\d{2})(?:[-_.,](\d{1,3}))?(?!\d)/gi;
-
-// Pattern 5: 14-digit continuous (YYYYMMDDHHMMSS)
-const RE_CONTINUOUS_14 =
-  /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)/g;
-
-// Pattern 6: 13-digit epoch ms timestamp in [2000..2100)
-const RE_EPOCH_13 = /(?<!\d)(\d{13})(?!\d)/g;
-
-// Pattern 7: Separated date only (YYYY-MM-DD, YYYY_MM_DD, YYYY.MM.DD)
-const RE_SEPARATED_DATE = /(?<!\d)((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)/g;
-
-// Pattern 8: Compact 8-digit date (IMG-YYYYMMDD-WAxxxx, YYYYMMDD)
-const RE_COMPACT_DATE = /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(?!\d)/g;
-
-function isLeapYear(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+interface DatePatternSpec {
+  readonly regex: RegExp;
+  readonly label: string;
+  readonly hasTime: boolean;
+  readonly hasTz?: boolean;
+  readonly isEpoch?: boolean;
 }
 
-function daysInMonth(year: number, month: number): number {
-  switch (month) {
-    case 2:
-      return isLeapYear(year) ? 29 : 28;
-    case 4:
-    case 6:
-    case 9:
-    case 11:
-      return 30;
-    default:
-      return 31;
-  }
-}
+const FILENAME_PATTERNS: readonly DatePatternSpec[] = [
+  // 1. ISO-8601 full datetime with optional fractional seconds & optional timezone
+  {
+    regex:
+      /(?<!\d)((?:19|20)\d{2})-(\d{2})-(\d{2})[T ](\d{2})[:.-](\d{2})(?:[:.-](\d{2})(?:[.,](\d{1,9}))?)?(Z(?![a-zA-Z])|[+-]\d{2}:?\d{2})?(?!\d)/gi,
+    label: 'iso-8601',
+    hasTime: true,
+    hasTz: true,
+  },
+  // 2. Pixel / subsecond compact (PXL_YYYYMMDD_HHMMSSmmm, YYYYMMDD_HHMMSSmmm)
+  {
+    regex: /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_\- ](\d{2})(\d{2})(\d{2})(\d{3})(?!\d)/g,
+    label: 'compact-datetime-ms',
+    hasTime: true,
+  },
+  // 3. Compact date + time with separator (YYYYMMDD_HHMMSS, Screenshot_YYYYMMDD-HHMMSS)
+  {
+    regex: /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_\- T](\d{2})(\d{2})(\d{2})(?!\d)/g,
+    label: 'compact-datetime',
+    hasTime: true,
+  },
+  // 4. Separated date + time (YYYY-MM-DD-HH-MM-SS, YYYY_MM_DD_HH_MM_SS, macOS "at", optional ms)
+  {
+    regex:
+      /(?<!\d)((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?:[-_ .T]| at )(\d{2})[-_.:](\d{2})[-_.:](\d{2})(?:[-_.,](\d{1,3}))?(?!\d)/gi,
+    label: 'separated-datetime',
+    hasTime: true,
+  },
+  // 5. 14-digit continuous (YYYYMMDDHHMMSS)
+  {
+    regex: /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)/g,
+    label: 'continuous-14',
+    hasTime: true,
+  },
+  // 6. 13-digit epoch ms timestamp in [2000..2100)
+  {
+    regex: /(?<!\d)(\d{13})(?!\d)/g,
+    label: 'epoch-ms-13',
+    hasTime: true,
+    isEpoch: true,
+  },
+  // 7. Separated date only (YYYY-MM-DD, YYYY_MM_DD, YYYY.MM.DD)
+  {
+    regex: /(?<!\d)((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)/g,
+    label: 'separated-date',
+    hasTime: false,
+  },
+  // 8. Compact 8-digit date (IMG-YYYYMMDD-WAxxxx, YYYYMMDD)
+  {
+    regex: /(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(?!\d)/g,
+    label: 'compact-date',
+    hasTime: false,
+  },
+];
 
 function isValidComponents(
   year: number,
@@ -80,7 +96,7 @@ function isValidComponents(
 ): boolean {
   if (year < MIN_YEAR || year > MAX_YEAR) return false;
   if (month < 1 || month > 12) return false;
-  if (day < 1 || day > daysInMonth(year, month)) return false;
+  if (day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return false;
   if (hour < 0 || hour > 23) return false;
   if (minute < 0 || minute > 59) return false;
   if (second < 0 || second > 59) return false;
@@ -160,154 +176,46 @@ export function parseDateFromFilename(filename: string): ParsedDate | null {
 
   const cleaned = stripPathAndExtension(filename.trim());
 
-  // 1. ISO-8601 datetime
-  RE_ISO8601.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_ISO8601)) {
-    const year = Number(m[1]);
-    const month = Number(m[2]);
-    const day = Number(m[3]);
-    const hour = m[4] !== undefined ? Number(m[4]) : 0;
-    const minute = m[5] !== undefined ? Number(m[5]) : 0;
-    const second = m[6] !== undefined ? Number(m[6]) : 0;
-    const ms = parseFractionalMs(m[7]);
-    const tz = parseTimezoneOffset(m[8]);
-    if (m[8] !== undefined && tz === null) continue;
-    const parsed = buildParsedDate(year, month, day, hour, minute, second, ms, true, tz, 'iso-8601');
-    if (parsed) return parsed;
-  }
+  for (const { regex, label, hasTime, hasTz, isEpoch } of FILENAME_PATTERNS) {
+    for (const m of cleaned.matchAll(regex)) {
+      if (isEpoch) {
+        const ms = Number(m[1]);
+        if (Number.isFinite(ms) && ms >= EPOCH_MIN_MS && ms < EPOCH_MAX_MS) {
+          const d = new Date(ms);
+          return {
+            year: d.getUTCFullYear(),
+            month: d.getUTCMonth() + 1,
+            day: d.getUTCDate(),
+            hour: d.getUTCHours(),
+            minute: d.getUTCMinutes(),
+            second: d.getUTCSeconds(),
+            millisecond: d.getUTCMilliseconds(),
+            hasTime: true,
+            timezoneOffsetMinutes: 0,
+            timestampMs: ms,
+            pattern: label,
+          };
+        }
+        continue;
+      }
 
-  // 2. Pixel / subsecond compact (PXL_YYYYMMDD_HHMMSSmmm)
-  RE_COMPACT_MS.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_COMPACT_MS)) {
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      Number(m[4]),
-      Number(m[5]),
-      Number(m[6]),
-      Number(m[7]),
-      true,
-      null,
-      'compact-datetime-ms'
-    );
-    if (parsed) return parsed;
-  }
+      const tz = hasTz ? parseTimezoneOffset(m[8]) : null;
+      if (hasTz && m[8] !== undefined && tz === null) continue;
 
-  // 3. Compact date + time (YYYYMMDD_HHMMSS, Screenshot_YYYYMMDD-HHMMSS)
-  RE_COMPACT_DT.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_COMPACT_DT)) {
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      Number(m[4]),
-      Number(m[5]),
-      Number(m[6]),
-      0,
-      true,
-      null,
-      'compact-datetime'
-    );
-    if (parsed) return parsed;
-  }
-
-  // 4. Separated date + time (YYYY-MM-DD-HH-MM-SS, YYYY_MM_DD_HH_MM_SS, etc.)
-  RE_SEPARATED_DT.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_SEPARATED_DT)) {
-    const hour = m[4] !== undefined ? Number(m[4]) : 0;
-    const minute = m[5] !== undefined ? Number(m[5]) : 0;
-    const second = m[6] !== undefined ? Number(m[6]) : 0;
-    const ms = parseFractionalMs(m[7]);
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      hour,
-      minute,
-      second,
-      ms,
-      true,
-      null,
-      'separated-datetime'
-    );
-    if (parsed) return parsed;
-  }
-
-  // 5. Continuous 14-digit datetime (YYYYMMDDHHMMSS)
-  RE_CONTINUOUS_14.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_CONTINUOUS_14)) {
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      Number(m[4]),
-      Number(m[5]),
-      Number(m[6]),
-      0,
-      true,
-      null,
-      'continuous-14'
-    );
-    if (parsed) return parsed;
-  }
-
-  // 6. 13-digit epoch milliseconds in [2000..2100)
-  RE_EPOCH_13.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_EPOCH_13)) {
-    const ms = Number(m[1]);
-    if (Number.isFinite(ms) && ms >= EPOCH_MIN_MS && ms < EPOCH_MAX_MS) {
-      const d = new Date(ms);
-      return {
-        year: d.getUTCFullYear(),
-        month: d.getUTCMonth() + 1,
-        day: d.getUTCDate(),
-        hour: d.getUTCHours(),
-        minute: d.getUTCMinutes(),
-        second: d.getUTCSeconds(),
-        millisecond: d.getUTCMilliseconds(),
-        hasTime: true,
-        timezoneOffsetMinutes: 0,
-        timestampMs: ms,
-        pattern: 'epoch-ms-13',
-      };
+      const parsed = buildParsedDate(
+        Number(m[1]),
+        Number(m[2]),
+        Number(m[3]),
+        hasTime && m[4] !== undefined ? Number(m[4]) : 0,
+        hasTime && m[5] !== undefined ? Number(m[5]) : 0,
+        hasTime && m[6] !== undefined ? Number(m[6]) : 0,
+        hasTime ? parseFractionalMs(m[7]) : 0,
+        hasTime,
+        tz,
+        label
+      );
+      if (parsed) return parsed;
     }
-  }
-
-  // 7. Separated date only (YYYY_MM_DD, YYYY-MM-DD, YYYY.MM.DD)
-  RE_SEPARATED_DATE.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_SEPARATED_DATE)) {
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      0,
-      0,
-      0,
-      0,
-      false,
-      null,
-      'separated-date'
-    );
-    if (parsed) return parsed;
-  }
-
-  // 8. Compact 8-digit date (IMG-YYYYMMDD-WAxxxx, YYYYMMDD)
-  RE_COMPACT_DATE.lastIndex = 0;
-  for (const m of cleaned.matchAll(RE_COMPACT_DATE)) {
-    const parsed = buildParsedDate(
-      Number(m[1]),
-      Number(m[2]),
-      Number(m[3]),
-      0,
-      0,
-      0,
-      0,
-      false,
-      null,
-      'compact-date'
-    );
-    if (parsed) return parsed;
   }
 
   return null;

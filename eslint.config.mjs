@@ -23,10 +23,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.mjs', 'benchmarks/**/*.mjs'],
+    files: ['scripts/**/*.mjs', 'benchmarks/**/*.mjs', 'tests/**/*.mjs'],
     languageOptions: {
       globals: {
         ...globals.node,
+        ...globals.browser,
         ...globals.es2022,
       },
     },

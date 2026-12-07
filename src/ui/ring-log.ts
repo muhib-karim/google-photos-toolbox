@@ -17,7 +17,6 @@ export class RingLog {
   private readonly listeners = new Set<RingLogListener>();
   private scheduled = false;
   private rafHandle: number | null = null;
-  private timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
   constructor(capacity = 2000) {
     const normalized = Math.max(1, Math.floor(capacity));
@@ -108,17 +107,11 @@ export class RingLog {
         if (!this.scheduled) return;
         this.dispatch();
       });
-    } else if (typeof globalThis.queueMicrotask === 'function') {
-      globalThis.queueMicrotask(() => {
+    } else {
+      queueMicrotask(() => {
         if (!this.scheduled) return;
         this.dispatch();
       });
-    } else {
-      this.timeoutHandle = setTimeout(() => {
-        this.timeoutHandle = null;
-        if (!this.scheduled) return;
-        this.dispatch();
-      }, 0);
     }
   }
 
@@ -127,10 +120,6 @@ export class RingLog {
     if (this.rafHandle !== null && typeof globalThis.cancelAnimationFrame === 'function') {
       globalThis.cancelAnimationFrame(this.rafHandle);
       this.rafHandle = null;
-    }
-    if (this.timeoutHandle !== null) {
-      clearTimeout(this.timeoutHandle);
-      this.timeoutHandle = null;
     }
   }
 

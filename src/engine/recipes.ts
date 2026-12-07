@@ -5,7 +5,7 @@ import type {
   StorageAnalysis,
   StorageQuota,
 } from '../types';
-import { parseHumanSize, validateFilter } from './filters';
+import { normalizeStringList, parseHumanSize, validateFilter } from './filters';
 
 /**
  * Curated one-click cleanup and organization recipes for Google Photos.
@@ -131,23 +131,44 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(decimals)} ${SIZE_UNITS[unitIdx]}`;
 }
 
-function normalizeStringList(value: string | string[] | undefined): string[] {
-  if (!value) return [];
-  if (Array.isArray(value)) {
-    return value.map((v) => v.trim()).filter(Boolean);
-  }
-  return value
-    .split(',')
-    .map((v) => v.trim())
-    .filter(Boolean);
-}
+const ENUM_LABELS: ReadonlyArray<
+  readonly [keyof Filter, Readonly<Record<string, string>>]
+> = [
+  ['type', { video: 'videos', image: 'images', live: 'live photos' }],
+  ['quality', { original: 'Original quality', 'storage-saver': 'Storage Saver quality' }],
+  ['space', { consuming: 'consuming storage quota', 'non-consuming': 'not consuming quota' }],
+  ['owned', { true: 'owned by you', false: 'not owned by you' }],
+  ['archived', { true: 'archived', false: 'not archived' }],
+  ['favorite', { true: 'favorites', false: 'excluding favorites' }],
+  ['uploadStatus', { partial: 'partial uploads', full: 'complete uploads' }],
+  ['hasLocation', { true: 'with GPS location', false: 'missing GPS location' }],
+];
 
 function formatSizeBoundary(raw: string): string {
-  const parsed = parseHumanSize(raw);
+  const trimmed = raw.trim();
+  const unitMatch = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/.exec(trimmed);
+  if (unitMatch) {
+    return `${unitMatch[1]} ${unitMatch[2]}`;
+  }
+  const parsed = parseHumanSize(trimmed);
   if (parsed != null && Number.isFinite(parsed)) {
     return formatBytes(parsed);
   }
-  return raw;
+  return trimmed;
+}
+
+function formatRange(
+  label: string,
+  minRaw: string | undefined,
+  maxRaw: string | undefined,
+  fmt: (v: string) => string
+): string | null {
+  const min = minRaw?.trim();
+  const max = maxRaw?.trim();
+  if (min && max) return `${label} ${fmt(min)}–${fmt(max)}`;
+  if (min) return `${label} >= ${fmt(min)}`;
+  if (max) return `${label} <= ${fmt(max)}`;
+  return null;
 }
 
 /**
@@ -168,54 +189,13 @@ export function generateFilterDescription(filter: Filter): string {
     parts.push(`search "${filter.searchQuery.trim()}"`);
   }
 
-  if (filter.type === 'video') {
-    parts.push('videos');
-  } else if (filter.type === 'image') {
-    parts.push('images');
-  } else if (filter.type === 'live') {
-    parts.push('live photos');
-  }
-
-  if (filter.quality === 'original') {
-    parts.push('Original quality');
-  } else if (filter.quality === 'storage-saver') {
-    parts.push('Storage Saver quality');
-  }
-
-  if (filter.space === 'consuming') {
-    parts.push('consuming storage quota');
-  } else if (filter.space === 'non-consuming') {
-    parts.push('not consuming quota');
-  }
-
-  if (filter.owned === 'true') {
-    parts.push('owned by you');
-  } else if (filter.owned === 'false') {
-    parts.push('not owned by you');
-  }
-
-  if (filter.archived === 'true') {
-    parts.push('archived');
-  } else if (filter.archived === 'false') {
-    parts.push('not archived');
-  }
-
-  if (filter.favorite === 'true') {
-    parts.push('favorites');
-  } else if (filter.favorite === 'false' || filter.excludeFavorites === 'true') {
-    parts.push('excluding favorites');
-  }
-
-  if (filter.uploadStatus === 'partial') {
-    parts.push('partial uploads');
-  } else if (filter.uploadStatus === 'full') {
-    parts.push('complete uploads');
-  }
-
-  if (filter.hasLocation === 'true') {
-    parts.push('with GPS location');
-  } else if (filter.hasLocation === 'false') {
-    parts.push('missing GPS location');
+  for (const [key, labels] of ENUM_LABELS) {
+    const raw =
+      key === 'favorite' && filter.favorite === undefined && filter.excludeFavorites === 'true'
+        ? 'false'
+        : filter[key];
+    const label = typeof raw === 'string' ? labels[raw] : undefined;
+    if (label) parts.push(label);
   }
 
   if (
@@ -237,15 +217,13 @@ export function generateFilterDescription(filter: Filter): string {
     parts.push(`${dateKind} ${mode} ${low} and ${high}`);
   }
 
-  if (filter.lowerBoundarySize?.trim() && filter.higherBoundarySize?.trim()) {
-    parts.push(
-      `size ${formatSizeBoundary(filter.lowerBoundarySize)}–${formatSizeBoundary(filter.higherBoundarySize)}`
-    );
-  } else if (filter.lowerBoundarySize?.trim()) {
-    parts.push(`size >= ${formatSizeBoundary(filter.lowerBoundarySize)}`);
-  } else if (filter.higherBoundarySize?.trim()) {
-    parts.push(`size <= ${formatSizeBoundary(filter.higherBoundarySize)}`);
-  }
+  const sizeDesc = formatRange(
+    'size',
+    filter.lowerBoundarySize,
+    filter.higherBoundarySize,
+    formatSizeBoundary
+  );
+  if (sizeDesc) parts.push(sizeDesc);
 
   const dimParts: string[] = [];
   if (filter.minWidth?.trim()) dimParts.push(`W>=${filter.minWidth.trim()}`);
@@ -256,13 +234,13 @@ export function generateFilterDescription(filter: Filter): string {
     parts.push(`resolution ${dimParts.join(', ')}`);
   }
 
-  if (filter.minDuration?.trim() && filter.maxDuration?.trim()) {
-    parts.push(`duration ${filter.minDuration.trim()}s–${filter.maxDuration.trim()}s`);
-  } else if (filter.minDuration?.trim()) {
-    parts.push(`duration >= ${filter.minDuration.trim()}s`);
-  } else if (filter.maxDuration?.trim()) {
-    parts.push(`duration <= ${filter.maxDuration.trim()}s`);
-  }
+  const durationDesc = formatRange(
+    'duration',
+    filter.minDuration,
+    filter.maxDuration,
+    (v) => `${v}s`
+  );
+  if (durationDesc) parts.push(durationDesc);
 
   if (filter.fileNameRegex?.trim()) {
     const verb = filter.fileNameMatchType === 'exclude' ? 'excluding' : 'matching';

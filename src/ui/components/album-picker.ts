@@ -54,62 +54,28 @@ export class AlbumPicker {
       void this.onRefresh?.();
     });
 
-    const allBtn = el(
-      'button',
-      { type: 'button', className: 'gptb-btn gptb-btn-sm', 'data-album-action': 'all' },
-      'All'
-    );
-    allBtn.addEventListener('click', () => {
-      const targetAlbums = this.getFilteredAlbums();
-      for (const album of targetAlbums) {
-        this.selected.add(album.mediaKey);
-      }
-      this.renderList();
-      this.emitChange();
-    });
-
-    const sharedBtn = el(
-      'button',
-      { type: 'button', className: 'gptb-btn gptb-btn-sm', 'data-album-action': 'shared' },
-      'Shared'
-    );
-    sharedBtn.addEventListener('click', () => {
-      this.selected.clear();
-      for (const album of this.albums) {
-        if (album.isShared) {
-          this.selected.add(album.mediaKey);
-        }
-      }
-      this.renderList();
-      this.emitChange();
-    });
-
-    const nonSharedBtn = el(
-      'button',
-      { type: 'button', className: 'gptb-btn gptb-btn-sm', 'data-album-action': 'non-shared' },
-      'Non-Shared'
-    );
-    nonSharedBtn.addEventListener('click', () => {
-      this.selected.clear();
-      for (const album of this.albums) {
-        if (!album.isShared) {
-          this.selected.add(album.mediaKey);
-        }
-      }
-      this.renderList();
-      this.emitChange();
-    });
-
-    const clearBtn = el(
-      'button',
-      { type: 'button', className: 'gptb-btn gptb-btn-sm gptb-btn-ghost', 'data-album-action': 'clear' },
-      'Clear'
-    );
-    clearBtn.addEventListener('click', () => {
-      this.selected.clear();
-      this.renderList();
-      this.emitChange();
-    });
+    const quickBtn = (
+      action: string,
+      label: string,
+      onClick: () => void,
+      extraClass = ''
+    ): HTMLButtonElement => {
+      const btn = el(
+        'button',
+        {
+          type: 'button',
+          className: extraClass ? `gptb-btn gptb-btn-sm ${extraClass}` : 'gptb-btn gptb-btn-sm',
+          'data-album-action': action,
+        },
+        label
+      );
+      btn.addEventListener('click', () => {
+        onClick();
+        this.renderList();
+        this.emitChange();
+      });
+      return btn;
+    };
 
     const headerRow = el(
       'div',
@@ -122,10 +88,16 @@ export class AlbumPicker {
       'div',
       { className: 'gptb-row' },
       refreshBtn,
-      allBtn,
-      sharedBtn,
-      nonSharedBtn,
-      clearBtn
+      quickBtn('all', 'All', () => {
+        for (const album of this.getFilteredAlbums()) this.selected.add(album.mediaKey);
+      }),
+      quickBtn('shared', 'Shared', () => {
+        this.selected = new Set(this.albums.filter((a) => a.isShared).map((a) => a.mediaKey));
+      }),
+      quickBtn('non-shared', 'Non-Shared', () => {
+        this.selected = new Set(this.albums.filter((a) => !a.isShared).map((a) => a.mediaKey));
+      }),
+      quickBtn('clear', 'Clear', () => this.selected.clear(), 'gptb-btn-ghost')
     );
 
     this.listEl = el('div', {
@@ -152,26 +124,12 @@ export class AlbumPicker {
     this.renderList();
   }
 
-  public getAlbums(): Album[] {
-    return [...this.albums];
-  }
-
   public getSelectedKeys(): string[] {
     return Array.from(this.selected);
   }
 
-  public getSelectedAlbums(): Album[] {
-    return this.albums.filter((a) => this.selected.has(a.mediaKey));
-  }
-
   public setSelectedKeys(keys: string[]): void {
     this.selected = new Set(keys);
-    this.renderList();
-  }
-
-  public setSearchQuery(query: string): void {
-    this.searchQuery = query.trim();
-    this.searchInput.value = query;
     this.renderList();
   }
 

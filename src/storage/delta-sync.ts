@@ -47,6 +47,44 @@ const DEFAULT_PAGE_SIZE = 500;
 const DEFAULT_INFO_SIZE = 5000;
 const DEFAULT_ENRICH_CONCURRENCY = 4;
 
+const ENRICHED_FIELDS = [
+  'descriptionFull',
+  'fileName',
+  'size',
+  'takesUpSpace',
+  'spaceTaken',
+  'isOriginalQuality',
+  'enrichedAt',
+  'dHashHex',
+  'clusterId',
+  'isDuplicate',
+] as const satisfies ReadonlyArray<keyof MediaItem>;
+
+const BULK_INFO_FIELDS = [
+  'descriptionFull',
+  'fileName',
+  'size',
+  'takesUpSpace',
+  'spaceTaken',
+  'isOriginalQuality',
+  'timestamp',
+  'timezoneOffset',
+  'creationTimestamp',
+] as const satisfies ReadonlyArray<keyof BulkMediaInfo>;
+
+function pickDefined<T extends object, K extends keyof T>(
+  source: T,
+  keys: readonly K[]
+): Partial<Pick<T, K>> {
+  const out: Partial<Pick<T, K>> = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) {
+      out[key] = source[key];
+    }
+  }
+  return out;
+}
+
 /**
  * Merges a freshly fetched timeline MediaItem over an existing stored item,
  * preserving enriched metadata (EWgK9e) and locally computed fields (dHashHex).
@@ -57,39 +95,19 @@ function mergePreservingEnriched(existing: MediaItem | undefined, fresh: MediaIt
   }
   return {
     ...fresh,
-    descriptionFull:
-      fresh.descriptionFull !== undefined ? fresh.descriptionFull : existing.descriptionFull,
-    fileName: fresh.fileName !== undefined ? fresh.fileName : existing.fileName,
-    size: fresh.size !== undefined ? fresh.size : existing.size,
-    takesUpSpace: fresh.takesUpSpace !== undefined ? fresh.takesUpSpace : existing.takesUpSpace,
-    spaceTaken: fresh.spaceTaken !== undefined ? fresh.spaceTaken : existing.spaceTaken,
-    isOriginalQuality:
-      fresh.isOriginalQuality !== undefined
-        ? fresh.isOriginalQuality
-        : existing.isOriginalQuality,
-    enrichedAt: fresh.enrichedAt !== undefined ? fresh.enrichedAt : existing.enrichedAt,
-    dHashHex: fresh.dHashHex !== undefined ? fresh.dHashHex : existing.dHashHex,
-    clusterId: fresh.clusterId !== undefined ? fresh.clusterId : existing.clusterId,
-    isDuplicate: fresh.isDuplicate !== undefined ? fresh.isDuplicate : existing.isDuplicate,
+    ...pickDefined(existing, ENRICHED_FIELDS),
+    ...pickDefined(fresh, ENRICHED_FIELDS),
   };
 }
 
-function applyBulkMediaInfo(item: MediaItem, info: BulkMediaInfo, enrichedAt: number): MediaItem {
+export function applyBulkMediaInfo(
+  item: MediaItem,
+  info: BulkMediaInfo,
+  enrichedAt: number
+): MediaItem {
   return {
     ...item,
-    descriptionFull:
-      info.descriptionFull !== undefined ? info.descriptionFull : item.descriptionFull,
-    fileName: info.fileName !== undefined ? info.fileName : item.fileName,
-    size: info.size !== undefined ? info.size : item.size,
-    takesUpSpace: info.takesUpSpace !== undefined ? info.takesUpSpace : item.takesUpSpace,
-    spaceTaken: info.spaceTaken !== undefined ? info.spaceTaken : item.spaceTaken,
-    isOriginalQuality:
-      info.isOriginalQuality !== undefined ? info.isOriginalQuality : item.isOriginalQuality,
-    timestamp: info.timestamp !== undefined ? info.timestamp : item.timestamp,
-    timezoneOffset:
-      info.timezoneOffset !== undefined ? info.timezoneOffset : item.timezoneOffset,
-    creationTimestamp:
-      info.creationTimestamp !== undefined ? info.creationTimestamp : item.creationTimestamp,
+    ...pickDefined(info, BULK_INFO_FIELDS),
     enrichedAt,
   };
 }
@@ -153,6 +171,49 @@ export class DeltaSyncEngine {
     this.onLog?.(level, msg);
   }
 
+  private async paginatePages<T>(
+    label: string,
+    fetchPage: (pageId: string | undefined) => Promise<PaginatedPage<T>>,
+    onPage: (page: PaginatedPage<T>, items: T[], pageNumber: number) => boolean | void,
+    initialPageId?: string
+  ): Promise<number> {
+    let pageId: string | undefined = initialPageId;
+    let pagesFetched = 0;
+
+    while (this.isActiveFn()) {
+      const requestedPageId = pageId;
+      const page = await fetchPage(requestedPageId);
+      pagesFetched++;
+
+      const items = page.items ?? [];
+      if (requestedPageId !== undefined && items.length === 0) {
+        throw new Error(
+          `Mid-list empty continuation page returned during ${label} for pageId "${requestedPageId}"`
+        );
+      }
+
+      if (items.length === 0) {
+        break;
+      }
+
+      if (onPage(page, items, pagesFetched) === false) {
+        break;
+      }
+
+      if (!page.nextPageId) {
+        break;
+      }
+      if (page.nextPageId === requestedPageId) {
+        throw new Error(
+          `Pagination loop detected during ${label} for pageId "${requestedPageId}"`
+        );
+      }
+      pageId = page.nextPageId;
+    }
+
+    return pagesFetched;
+  }
+
   async syncLibrary(
     mode: 'delta' | 'full',
     options?: SyncLibraryOptions
@@ -185,7 +246,6 @@ export class DeltaSyncEngine {
       return this.runDeltaSync(existingMap, storedNewestTs, pageSize, startTime);
     }
 
-    const effectiveMode: 'delta' | 'full' = 'full';
     const parallelSlices = Math.max(1, Math.floor(options?.parallelSlices ?? 1));
     return this.runFullSync(
       existingMap,
@@ -193,8 +253,7 @@ export class DeltaSyncEngine {
       pageSize,
       parallelSlices,
       options?.timeRange,
-      startTime,
-      effectiveMode
+      startTime
     );
   }
 
@@ -204,75 +263,54 @@ export class DeltaSyncEngine {
     pageSize: number,
     startTime: number
   ): Promise<SyncLibraryResult> {
-    let pageId: string | undefined = undefined;
-    let pagesFetched = 0;
     let addedCount = 0;
     const dirtyMap = new Map<string, MediaItem>();
 
     this.log('info', `Starting delta sync (indexed: ${existingMap.size} items)`);
 
-    while (this.isActiveFn()) {
-      const requestedPageId: string | undefined = pageId;
-      const page = await this.api.getItemsByTakenDate(undefined, undefined, requestedPageId, pageSize);
-      pagesFetched++;
+    const pagesFetched = await this.paginatePages(
+      'delta sync',
+      (pageId) => this.api.getItemsByTakenDate(undefined, undefined, pageId, pageSize),
+      (_page, pageItems, pageNumber) => {
+        let allKnownAndOlder = previousNewestTs !== null;
 
-      const pageItems = page.items ?? [];
-      if (requestedPageId !== undefined && pageItems.length === 0) {
-        throw new Error(
-          `Mid-list empty continuation page returned during delta sync for pageId "${requestedPageId}"`
-        );
-      }
+        for (const fresh of pageItems) {
+          const prev = existingMap.get(fresh.mediaKey);
+          if (!prev) {
+            addedCount++;
+            allKnownAndOlder = false;
+          } else if (
+            previousNewestTs !== null &&
+            typeof fresh.timestamp === 'number' &&
+            Number.isFinite(fresh.timestamp) &&
+            fresh.timestamp > previousNewestTs
+          ) {
+            allKnownAndOlder = false;
+          }
 
-      if (pageItems.length === 0) {
-        break;
-      }
-
-      let allKnownAndOlder = previousNewestTs !== null;
-
-      for (let i = 0; i < pageItems.length; i++) {
-        const fresh = pageItems[i];
-        const prev = existingMap.get(fresh.mediaKey);
-        if (!prev) {
-          addedCount++;
-          allKnownAndOlder = false;
-        } else if (
-          previousNewestTs !== null &&
-          typeof fresh.timestamp === 'number' &&
-          Number.isFinite(fresh.timestamp) &&
-          fresh.timestamp > previousNewestTs
-        ) {
-          allKnownAndOlder = false;
+          const merged = mergePreservingEnriched(prev, fresh);
+          existingMap.set(fresh.mediaKey, merged);
+          dirtyMap.set(fresh.mediaKey, merged);
         }
 
-        const merged = mergePreservingEnriched(prev, fresh);
-        existingMap.set(fresh.mediaKey, merged);
-        dirtyMap.set(fresh.mediaKey, merged);
-      }
-
-      this.emitProgress(
-        'sync',
-        existingMap.size,
-        existingMap.size,
-        `Delta sync: page ${pagesFetched} (+${addedCount} new)`,
-        startTime
-      );
-
-      if (allKnownAndOlder) {
-        this.log(
-          'info',
-          `Delta sync stopped early at page ${pagesFetched} (+${addedCount} new items)`
+        this.emitProgress(
+          'sync',
+          existingMap.size,
+          existingMap.size,
+          `Delta sync: page ${pageNumber} (+${addedCount} new)`,
+          startTime
         );
-        break;
-      }
 
-      if (!page.nextPageId) {
-        break;
+        if (allKnownAndOlder) {
+          this.log(
+            'info',
+            `Delta sync stopped early at page ${pageNumber} (+${addedCount} new items)`
+          );
+          return false;
+        }
+        return true;
       }
-      if (page.nextPageId === requestedPageId) {
-        throw new Error(`Pagination loop detected during delta sync for pageId "${requestedPageId}"`);
-      }
-      pageId = page.nextPageId;
-    }
+    );
 
     if (dirtyMap.size > 0) {
       await this.store.putMediaBatch(Array.from(dirtyMap.values()));
@@ -296,8 +334,7 @@ export class DeltaSyncEngine {
     pageSize: number,
     parallelSlices: number,
     explicitRange: { startMs: number; endMs: number } | undefined,
-    startTime: number,
-    resultMode: 'delta' | 'full'
+    startTime: number
   ): Promise<SyncLibraryResult> {
     const syncedMap = new Map<string, MediaItem>();
     let pagesFetched = 0;
@@ -306,78 +343,75 @@ export class DeltaSyncEngine {
       rawItems: MediaItem[],
       clampRange?: { startMs: number; endMs: number }
     ): void => {
-      for (let i = 0; i < rawItems.length; i++) {
-        const fresh = rawItems[i];
-        if (clampRange) {
-          if (fresh.timestamp < clampRange.startMs || fresh.timestamp > clampRange.endMs) {
-            continue;
-          }
+      for (const fresh of rawItems) {
+        if (clampRange && (fresh.timestamp < clampRange.startMs || fresh.timestamp > clampRange.endMs)) {
+          continue;
         }
         const prev = syncedMap.get(fresh.mediaKey) ?? existingMap.get(fresh.mediaKey);
-        const merged = mergePreservingEnriched(prev, fresh);
-        syncedMap.set(fresh.mediaKey, merged);
+        syncedMap.set(fresh.mediaKey, mergePreservingEnriched(prev, fresh));
       }
     };
 
-    const runSliceWorker = async (
+    const runSliceWorker = (
       upperTs: number | undefined,
       lowerTs: number | undefined,
-      clampRange?: { startMs: number; endMs: number }
-    ): Promise<number> => {
-      let pageId: string | undefined = undefined;
-      let workerPages = 0;
+      clampRange?: { startMs: number; endMs: number },
+      initialPageId?: string
+    ): Promise<number> =>
+      this.paginatePages(
+        'full sync',
+        async (pageId) => {
+          const page = await this.api.getItemsByTakenDate(upperTs, undefined, pageId, pageSize);
+          pagesFetched++;
+          return page;
+        },
+        (page, pageItems) => {
+          recordItems(pageItems, clampRange);
 
-      while (this.isActiveFn()) {
-        const requestedPageId: string | undefined = pageId;
-        const page = await this.api.getItemsByTakenDate(
-          upperTs,
-          undefined,
-          requestedPageId,
-          pageSize
-        );
-        workerPages++;
-        pagesFetched++;
-
-        const pageItems = page.items ?? [];
-        if (requestedPageId !== undefined && pageItems.length === 0) {
-          throw new Error(
-            `Mid-list empty continuation page returned during full sync for pageId "${requestedPageId}"`
+          this.emitProgress(
+            'sync',
+            syncedMap.size,
+            Math.max(syncedMap.size, existingMap.size),
+            `Syncing library: ${syncedMap.size} items (${pagesFetched} pages)`,
+            startTime
           );
-        }
 
-        if (pageItems.length === 0) {
-          break;
-        }
-
-        recordItems(pageItems, clampRange);
-
-        this.emitProgress(
-          'sync',
-          syncedMap.size,
-          Math.max(syncedMap.size, existingMap.size),
-          `Syncing library: ${syncedMap.size} items (${pagesFetched} pages)`,
-          startTime
-        );
-
-        if (lowerTs !== undefined) {
-          const oldestInPage = getPageOldestTimestamp(page);
-          if (oldestInPage !== null && oldestInPage < lowerTs) {
-            break;
+          if (lowerTs !== undefined) {
+            const oldestInPage = getPageOldestTimestamp(page);
+            if (oldestInPage !== null && oldestInPage < lowerTs) {
+              return false;
+            }
           }
-        }
+          return true;
+        },
+        initialPageId
+      );
 
-        if (!page.nextPageId) {
-          break;
-        }
-        if (page.nextPageId === requestedPageId) {
-          throw new Error(
-            `Pagination loop detected during full sync for pageId "${requestedPageId}"`
-          );
-        }
-        pageId = page.nextPageId;
+    const runParallelSlices = async (
+      startMs: number,
+      endMs: number,
+      sliceOptions: {
+        clampRange?: { startMs: number; endMs: number };
+        openOldestLower?: boolean;
+        logMsg: (sliceCount: number) => string;
+      }
+    ): Promise<void> => {
+      const span = endMs - startMs;
+      const sliceCount = Math.min(parallelSlices, Math.max(1, span));
+      const boundaries: number[] = new Array(sliceCount + 1);
+      for (let k = 0; k <= sliceCount; k++) {
+        boundaries[k] = k === sliceCount ? endMs : startMs + Math.floor((span * k) / sliceCount);
       }
 
-      return workerPages;
+      this.log('info', sliceOptions.logMsg(sliceCount));
+
+      const workers: Array<Promise<number>> = [];
+      for (let k = sliceCount - 1; k >= 0; k--) {
+        const upper = boundaries[k + 1];
+        const lower = sliceOptions.openOldestLower && k === 0 ? undefined : boundaries[k];
+        workers.push(runSliceWorker(upper, lower, sliceOptions.clampRange));
+      }
+      await Promise.all(workers);
     };
 
     if (
@@ -387,36 +421,17 @@ export class DeltaSyncEngine {
       Number.isFinite(explicitRange.endMs) &&
       explicitRange.endMs > explicitRange.startMs
     ) {
-      // Explicit time range: split into N non-overlapping parallel timestamp slices
-      const span = explicitRange.endMs - explicitRange.startMs;
-      const sliceCount = Math.min(parallelSlices, Math.max(1, span));
-      const boundaries: number[] = new Array(sliceCount + 1);
-      for (let k = 0; k <= sliceCount; k++) {
-        boundaries[k] =
-          k === sliceCount
-            ? explicitRange.endMs
-            : explicitRange.startMs + Math.floor((span * k) / sliceCount);
-      }
-
-      this.log(
-        'info',
-        `Starting parallel full sync with ${sliceCount} time slices [${explicitRange.startMs}..${explicitRange.endMs}]`
-      );
-
-      const workers: Array<Promise<number>> = [];
-      for (let k = sliceCount - 1; k >= 0; k--) {
-        const upper = boundaries[k + 1];
-        const lower = boundaries[k];
-        workers.push(runSliceWorker(upper, lower, explicitRange));
-      }
-      await Promise.all(workers);
+      await runParallelSlices(explicitRange.startMs, explicitRange.endMs, {
+        clampRange: explicitRange,
+        logMsg: (sliceCount) =>
+          `Starting parallel full sync with ${sliceCount} time slices [${explicitRange.startMs}..${explicitRange.endMs}]`,
+      });
     } else if (parallelSlices > 1 && storedOldestTs !== null) {
       // Probe page 1 to discover newest timestamp and check whether multiple pages exist
       if (this.isActiveFn()) {
         const probePage = await this.api.getItemsByTakenDate(undefined, undefined, undefined, pageSize);
         pagesFetched++;
-        const probeItems = probePage.items ?? [];
-        recordItems(probeItems);
+        recordItems(probePage.items ?? []);
 
         this.emitProgress(
           'sync',
@@ -428,63 +443,14 @@ export class DeltaSyncEngine {
 
         const probeOldestTs = getPageOldestTimestamp(probePage);
         if (probePage.nextPageId && probeOldestTs !== null && probeOldestTs > storedOldestTs) {
-          const span = probeOldestTs - storedOldestTs;
-          const sliceCount = Math.min(parallelSlices, Math.max(1, span));
-          const boundaries: number[] = new Array(sliceCount + 1);
-          for (let k = 0; k <= sliceCount; k++) {
-            boundaries[k] =
-              k === sliceCount
-                ? probeOldestTs
-                : storedOldestTs + Math.floor((span * k) / sliceCount);
-          }
-
-          this.log(
-            'info',
-            `Probed newest page; spawning ${sliceCount} parallel time slices down from ${probeOldestTs}`
-          );
-
-          const workers: Array<Promise<number>> = [];
-          for (let k = sliceCount - 1; k >= 0; k--) {
-            const upper = boundaries[k + 1];
-            // Oldest slice has no lower bound so items older than storedOldestTs are never missed
-            const lower = k === 0 ? undefined : boundaries[k];
-            workers.push(runSliceWorker(upper, lower, undefined));
-          }
-          await Promise.all(workers);
+          // Oldest slice has no lower bound so items older than storedOldestTs are never missed
+          await runParallelSlices(storedOldestTs, probeOldestTs, {
+            openOldestLower: true,
+            logMsg: (sliceCount) =>
+              `Probed newest page; spawning ${sliceCount} parallel time slices down from ${probeOldestTs}`,
+          });
         } else if (probePage.nextPageId) {
-          // Continue sequentially from probePage.nextPageId
-          let pageId: string | undefined = probePage.nextPageId;
-          while (this.isActiveFn() && pageId !== undefined) {
-            const requestedPageId: string = pageId;
-            const page = await this.api.getItemsByTakenDate(
-              undefined,
-              undefined,
-              requestedPageId,
-              pageSize
-            );
-            pagesFetched++;
-            const pageItems = page.items ?? [];
-            if (pageItems.length === 0) {
-              throw new Error(
-                `Mid-list empty continuation page returned during full sync for pageId "${requestedPageId}"`
-              );
-            }
-            recordItems(pageItems);
-            this.emitProgress(
-              'sync',
-              syncedMap.size,
-              Math.max(syncedMap.size, existingMap.size),
-              `Syncing library: ${syncedMap.size} items (${pagesFetched} pages)`,
-              startTime
-            );
-            if (!page.nextPageId) break;
-            if (page.nextPageId === requestedPageId) {
-              throw new Error(
-                `Pagination loop detected during full sync for pageId "${requestedPageId}"`
-              );
-            }
-            pageId = page.nextPageId;
-          }
+          await runSliceWorker(undefined, undefined, undefined, probePage.nextPageId);
         }
       }
     } else {
@@ -530,7 +496,7 @@ export class DeltaSyncEngine {
       items: syncedItems,
       addedCount,
       pagesFetched,
-      mode: resultMode,
+      mode: 'full',
     };
   }
 
@@ -651,32 +617,16 @@ export class DeltaSyncEngine {
   async syncAlbums(): Promise<Album[]> {
     await this.store.init();
     const albumMap = new Map<string, Album>();
-    let pageId: string | undefined = undefined;
 
-    while (this.isActiveFn()) {
-      const requestedPageId: string | undefined = pageId;
-      const page = await this.api.getAlbums(requestedPageId);
-      const pageAlbums = page.items ?? [];
-
-      if (requestedPageId !== undefined && pageAlbums.length === 0) {
-        throw new Error(
-          `Mid-list empty continuation page returned during album sync for pageId "${requestedPageId}"`
-        );
+    await this.paginatePages(
+      'album sync',
+      (pageId) => this.api.getAlbums(pageId),
+      (_page, pageAlbums) => {
+        for (const album of pageAlbums) {
+          albumMap.set(album.mediaKey, album);
+        }
       }
-
-      for (let i = 0; i < pageAlbums.length; i++) {
-        const album = pageAlbums[i];
-        albumMap.set(album.mediaKey, album);
-      }
-
-      if (!page.nextPageId) {
-        break;
-      }
-      if (page.nextPageId === requestedPageId) {
-        throw new Error(`Pagination loop detected during album sync for pageId "${requestedPageId}"`);
-      }
-      pageId = page.nextPageId;
-    }
+    );
 
     const albums = Array.from(albumMap.values());
     await this.store.putAlbums(albums, { replace: this.isActiveFn() });

@@ -30,6 +30,7 @@ import {
 import {
   filterMediaSinglePass,
   needsExtendedInfo,
+  normalizeStringList,
   sortMediaItems,
   validateFilter,
 } from './filters';
@@ -125,16 +126,12 @@ export async function allOrFirstError<T, R>(
   return results;
 }
 
-function normalizeAlbumKeyList(value: string | string[] | undefined): string[] {
-  if (!value) return [];
-  if (Array.isArray(value)) {
-    return value.map((v) => v.trim()).filter(Boolean);
-  }
-  return value
-    .split(',')
-    .map((v) => v.trim())
-    .filter(Boolean);
-}
+const RECONCILE_FLAG_PATCHES: Partial<Record<ActionId, Partial<MediaItem>>> = {
+  toArchive: { isArchived: true },
+  unArchive: { isArchived: false },
+  toFavorite: { isFavorite: true },
+  unFavorite: { isFavorite: false },
+};
 
 function resolveDefaultAccount(): string {
   try {
@@ -352,24 +349,13 @@ export class ToolboxCore {
       }
     }
 
-    const albums: Album[] = [];
+    const rawAlbums = await this.paginateGeneric((pageId) => this.api.getAlbums(pageId));
     const seen = new Set<string>();
-    let pageId: string | null = null;
-
-    do {
-      const page = await this.api.getAlbums(pageId);
-      if (page.items) {
-        for (const album of page.items) {
-          if (album.mediaKey && !seen.has(album.mediaKey)) {
-            seen.add(album.mediaKey);
-            albums.push(album);
-          }
-        }
-      }
-      const next = page.nextPageId ?? null;
-      if (next && next === pageId) break;
-      pageId = next;
-    } while (pageId);
+    const albums = rawAlbums.filter((album) => {
+      if (!album.mediaKey || seen.has(album.mediaKey)) return false;
+      seen.add(album.mediaKey);
+      return true;
+    });
 
     if (this.currentSettings.useLocalIndex) {
       await this.store.putAlbums(albums, { replace: true });
@@ -458,22 +444,6 @@ export class ToolboxCore {
         items = items.filter((item) => options.selectedMediaKeys!.has(item.mediaKey));
       }
 
-      if (!isActive()) {
-        return {
-          actionId: options.actionId,
-          source: options.source,
-          matchedCount: items.length,
-          appliedCount: 0,
-          failedCount: 0,
-          notProcessedCount: items.length,
-          stopped: true,
-          canary: Boolean(options.canaryOnly),
-          elapsedMs: Date.now() - startMs,
-          failedKeys: [],
-          notProcessedKeys: items.map((item) => item.mediaKey),
-        };
-      }
-
       // 3. Acquire Wake Lock for mutating operations when enabled.
       if (effectiveSettings.keepScreenAwake && !READ_ONLY_ACTIONS.has(options.actionId)) {
         wakeLock = await acquireWakeLock();
@@ -558,55 +528,31 @@ export class ToolboxCore {
       items = await this.fetchSourceItems(source, filter, isActive, settings);
     }
 
-    if (!isActive()) {
-      return {
-        source,
-        filterDescription,
-        items: [],
-        totalCount: 0,
-        totalBytes: 0,
-        consumingCount: 0,
-        consumingBytes: 0,
-        elapsedMs: Date.now() - startMs,
-        fromLocalIndex,
-      };
-    }
+    const emptyPreview = (): DryRunPreview => ({
+      source,
+      filterDescription,
+      items: [],
+      totalCount: 0,
+      totalBytes: 0,
+      consumingCount: 0,
+      consumingBytes: 0,
+      elapsedMs: Date.now() - startMs,
+      fromLocalIndex,
+    });
+
+    if (!isActive()) return emptyPreview();
 
     // Enrich missing extended info only when required by filter/sort.
     if (requiresExtended && items.length > 0) {
       items = await this.enrichMissingItems(items, settings, isActive, fromLocalIndex);
     }
 
-    if (!isActive()) {
-      return {
-        source,
-        filterDescription,
-        items: [],
-        totalCount: 0,
-        totalBytes: 0,
-        consumingCount: 0,
-        consumingBytes: 0,
-        elapsedMs: Date.now() - startMs,
-        fromLocalIndex,
-      };
-    }
+    if (!isActive()) return emptyPreview();
 
     // Optional exclusions (albumsExclude, excludeShared).
     const excludedDedupKeys = await this.collectExcludedDedupKeys(filter, isActive, settings);
 
-    if (!isActive()) {
-      return {
-        source,
-        filterDescription,
-        items: [],
-        totalCount: 0,
-        totalBytes: 0,
-        consumingCount: 0,
-        consumingBytes: 0,
-        elapsedMs: Date.now() - startMs,
-        fromLocalIndex,
-      };
-    }
+    if (!isActive()) return emptyPreview();
 
     // Single-pass fused filtering + sorting.
     let filtered = filterMediaSinglePass(items, filter, {
@@ -619,7 +565,7 @@ export class ToolboxCore {
     let clusters: SimilarityCluster[] | undefined;
     if (filter.exactDuplicates) {
       clusters = findExactDuplicates(filtered);
-      filtered = this.flattenClusteredItems(clusters);
+      filtered = clusters.flatMap((c) => c.all);
     } else if (filter.similarityThreshold?.trim()) {
       const simResult = await findSimilarItems(filtered, filter, {
         concurrency: settings.similarityConcurrency,
@@ -677,17 +623,6 @@ export class ToolboxCore {
     };
   }
 
-  private flattenClusteredItems(clusters: SimilarityCluster[]): MediaItem[] {
-    const out: MediaItem[] = [];
-    for (let i = 0; i < clusters.length; i++) {
-      const cluster = clusters[i];
-      for (let j = 0; j < cluster.all.length; j++) {
-        out.push(cluster.all[j]);
-      }
-    }
-    return out;
-  }
-
   private async fetchSourceItems(
     source: Source,
     filter: Filter,
@@ -739,7 +674,7 @@ export class ToolboxCore {
         const albumMap = new Map<string, Album>(
           allAlbums.map((album) => [album.mediaKey, album])
         );
-        const includeKeys = normalizeAlbumKeyList(filter.albumsInclude);
+        const includeKeys = normalizeStringList(filter.albumsInclude);
         const targetKeys =
           includeKeys.length > 0
             ? includeKeys
@@ -760,13 +695,7 @@ export class ToolboxCore {
           }
         );
 
-        const merged: MediaItem[] = [];
-        for (const list of perAlbum) {
-          for (const item of list) {
-            merged.push(item);
-          }
-        }
-        return merged;
+        return perAlbum.flat();
       }
 
       case 'sharedLinks': {
@@ -783,13 +712,7 @@ export class ToolboxCore {
               () => isActive() && !signal.aborted
             )
         );
-        const merged: MediaItem[] = [];
-        for (const list of perLink) {
-          for (const item of list) {
-            merged.push(item);
-          }
-        }
-        return merged;
+        return perLink.flat();
       }
 
       default:
@@ -797,11 +720,11 @@ export class ToolboxCore {
     }
   }
 
-  private async paginateGeneric(
-    fetchPage: (pageId: string | null) => Promise<{ items?: MediaItem[]; nextPageId?: string }>,
-    isActive: () => boolean
-  ): Promise<MediaItem[]> {
-    const items: MediaItem[] = [];
+  private async paginateGeneric<T>(
+    fetchPage: (pageId: string | null) => Promise<{ items?: T[]; nextPageId?: string }>,
+    isActive: () => boolean = () => true
+  ): Promise<T[]> {
+    const items: T[] = [];
     let pageId: string | null = null;
 
     while (isActive()) {
@@ -858,22 +781,7 @@ export class ToolboxCore {
   }
 
   private async fetchAllSharedLinks(isActive: () => boolean): Promise<SharedLink[]> {
-    const links: SharedLink[] = [];
-    let pageId: string | null = null;
-
-    while (isActive()) {
-      const page = await this.api.getSharedLinks(pageId);
-      if (page.items) {
-        for (const link of page.items) {
-          links.push(link);
-        }
-      }
-      const next = page.nextPageId ?? null;
-      if (!next || next === pageId) break;
-      pageId = next;
-    }
-
-    return links;
+    return this.paginateGeneric((pageId) => this.api.getSharedLinks(pageId), isActive);
   }
 
   private async collectExcludedDedupKeys(
@@ -882,7 +790,7 @@ export class ToolboxCore {
     settings: EngineSettings
   ): Promise<Set<string>> {
     const excluded = new Set<string>();
-    const excludeAlbumKeys = normalizeAlbumKeyList(filter.albumsExclude);
+    const excludeAlbumKeys = normalizeStringList(filter.albumsExclude);
     const excludeShared = filter.excludeShared === 'true';
 
     if (excludeAlbumKeys.length === 0 && !excludeShared) {
@@ -890,7 +798,7 @@ export class ToolboxCore {
     }
 
     const albumKeySet = new Set<string>(excludeAlbumKeys);
-    const sharedLinks: SharedLink[] = [];
+    let sharedLinks: SharedLink[] = [];
 
     if (excludeShared) {
       const [albums, links] = await Promise.all([
@@ -902,48 +810,33 @@ export class ToolboxCore {
           albumKeySet.add(album.mediaKey);
         }
       }
-      for (const link of links) {
-        sharedLinks.push(link);
-      }
+      sharedLinks = links;
     }
 
-    if (albumKeySet.size > 0 && isActive()) {
-      const perAlbum = await allOrFirstError(
-        Array.from(albumKeySet),
+    const targets: Array<{ mediaKey: string; isShared?: boolean; authKey: string | null }> = [
+      ...Array.from(albumKeySet, (mediaKey) => ({ mediaKey, authKey: null })),
+      ...sharedLinks.map((link) => ({
+        mediaKey: link.mediaKey,
+        isShared: true,
+        authKey: link.linkId ?? null,
+      })),
+    ];
+
+    if (targets.length > 0 && isActive()) {
+      const fetched = await allOrFirstError(
+        targets,
         settings.maxConcurrentBatchApiReq,
-        async (albumKey, signal) =>
+        (target, signal) =>
           this.fetchAlbumItems(
-            albumKey,
+            target.mediaKey,
             undefined,
-            undefined,
-            null,
+            target.isShared,
+            target.authKey,
             () => isActive() && !signal.aborted
           )
       );
-      for (const list of perAlbum) {
-        for (const item of list) {
-          if (item.dedupKey) excluded.add(item.dedupKey);
-        }
-      }
-    }
-
-    if (sharedLinks.length > 0 && isActive()) {
-      const perLink = await allOrFirstError(
-        sharedLinks,
-        settings.maxConcurrentBatchApiReq,
-        async (link, signal) =>
-          this.fetchAlbumItems(
-            link.mediaKey,
-            undefined,
-            true,
-            link.linkId ?? null,
-            () => isActive() && !signal.aborted
-          )
-      );
-      for (const list of perLink) {
-        for (const item of list) {
-          if (item.dedupKey) excluded.add(item.dedupKey);
-        }
+      for (const item of fetched.flat()) {
+        if (item.dedupKey) excluded.add(item.dedupKey);
       }
     }
 
@@ -1045,43 +938,22 @@ export class ToolboxCore {
     );
     if (appliedItems.length === 0) return;
 
-    switch (options.actionId) {
-      case 'toTrash':
-      case 'lock':
-        await this.store.deleteMediaKeys(appliedItems.map((item) => item.mediaKey));
-        break;
+    const { actionId } = options;
+    if (actionId === 'toTrash' || actionId === 'lock') {
+      await this.store.deleteMediaKeys(appliedItems.map((item) => item.mediaKey));
+      return;
+    }
 
-      case 'toArchive':
-        await this.store.putMediaBatch(
-          appliedItems.map((item) => ({ ...item, isArchived: true }))
-        );
-        break;
+    const flagPatch = RECONCILE_FLAG_PATCHES[actionId];
+    if (flagPatch) {
+      await this.store.putMediaBatch(
+        appliedItems.map((item) => ({ ...item, ...flagPatch }))
+      );
+      return;
+    }
 
-      case 'unArchive':
-        await this.store.putMediaBatch(
-          appliedItems.map((item) => ({ ...item, isArchived: false }))
-        );
-        break;
-
-      case 'toFavorite':
-        await this.store.putMediaBatch(
-          appliedItems.map((item) => ({ ...item, isFavorite: true }))
-        );
-        break;
-
-      case 'unFavorite':
-        await this.store.putMediaBatch(
-          appliedItems.map((item) => ({ ...item, isFavorite: false }))
-        );
-        break;
-
-      case 'copyDescFromOther':
-      case 'setDateFromFilename':
-        await this.store.putMediaBatch(appliedItems);
-        break;
-
-      default:
-        break;
+    if (actionId === 'copyDescFromOther' || actionId === 'setDateFromFilename') {
+      await this.store.putMediaBatch(appliedItems);
     }
   }
 }

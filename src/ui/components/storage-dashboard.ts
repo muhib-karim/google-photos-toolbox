@@ -1,5 +1,33 @@
 import type { IndexStats, SmartRecipe, StorageAnalysis } from '../../types';
-import { clearChildren, el, formatBytes, formatDate, formatDuration, ICONS, svgIcon } from '../dom-helpers';
+import {
+  clearChildren,
+  el,
+  formatBytes,
+  formatDate,
+  formatDuration,
+  ICONS,
+  svgIcon,
+  type ElChild,
+} from '../dom-helpers';
+
+function metricCard(
+  label: string,
+  value: number | null,
+  sub?: string,
+  statAttr?: string
+): HTMLElement {
+  return el(
+    'div',
+    { className: 'gptb-metric' },
+    el('span', { className: 'gptb-metric-label' }, label),
+    value !== null
+      ? el('span', { className: 'gptb-metric-value', 'data-index-stat': statAttr }, value.toLocaleString())
+      : null,
+    sub
+      ? el('span', { className: 'gptb-metric-sub', 'data-index-stat': value === null ? statAttr : undefined }, sub)
+      : null
+  );
+}
 
 export interface StorageDashboardCallbacks {
   onDeltaSync?: () => void | Promise<void>;
@@ -35,14 +63,31 @@ export class StorageDashboard {
     this.render();
   }
 
-  public setRecipes(recipes: SmartRecipe[]): void {
-    this.recipes = [...recipes];
-    this.render();
-  }
-
   public setBusy(busy: boolean): void {
     this.busy = busy;
     this.render();
+  }
+
+  private dashBtn(
+    action: string,
+    variantClass: string,
+    handler: (() => void | Promise<void>) | undefined,
+    ...children: ElChild[]
+  ): HTMLButtonElement {
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        className: variantClass ? `gptb-btn gptb-btn-sm ${variantClass}` : 'gptb-btn gptb-btn-sm',
+        disabled: this.busy,
+        'data-dash-action': action,
+      },
+      ...children
+    );
+    btn.addEventListener('click', () => {
+      void handler?.();
+    });
+    return btn;
   }
 
   private render(): void {
@@ -57,20 +102,13 @@ export class StorageDashboard {
 
   private buildQuotaCard(): HTMLElement {
     const quota = this.analysis?.quota;
-    const refreshBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'gptb-btn gptb-btn-sm',
-        disabled: this.busy,
-        'data-dash-action': 'refresh',
-      },
+    const refreshBtn = this.dashBtn(
+      'refresh',
+      '',
+      this.callbacks.onRefreshAnalysis,
       svgIcon(ICONS.refresh, 15),
       'Refresh'
     );
-    refreshBtn.addEventListener('click', () => {
-      void this.callbacks.onRefreshAnalysis?.();
-    });
 
     const card = el(
       'div',
@@ -127,48 +165,6 @@ export class StorageDashboard {
     const backendLabel = stats?.storageBackend === 'indexeddb' ? 'IndexedDB' : 'Memory';
     const lastSyncMs = stats?.lastDeltaSyncAt ?? stats?.lastFullSyncAt ?? undefined;
 
-    const deltaBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'gptb-btn gptb-btn-primary gptb-btn-sm',
-        disabled: this.busy,
-        'data-dash-action': 'delta-sync',
-      },
-      'Delta Sync'
-    );
-    deltaBtn.addEventListener('click', () => {
-      void this.callbacks.onDeltaSync?.();
-    });
-
-    const fullBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'gptb-btn gptb-btn-sm',
-        disabled: this.busy,
-        'data-dash-action': 'full-sync',
-      },
-      'Full Sync'
-    );
-    fullBtn.addEventListener('click', () => {
-      void this.callbacks.onFullSync?.();
-    });
-
-    const clearBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'gptb-btn gptb-btn-sm gptb-btn-ghost',
-        disabled: this.busy,
-        'data-dash-action': 'clear-index',
-      },
-      'Clear Index'
-    );
-    clearBtn.addEventListener('click', () => {
-      void this.callbacks.onClearIndex?.();
-    });
-
     return el(
       'div',
       { className: 'gptb-card', 'data-role': 'index-status-card' },
@@ -188,49 +184,27 @@ export class StorageDashboard {
             backendLabel
           )
         ),
-        el('div', { className: 'gptb-row' }, deltaBtn, fullBtn, clearBtn)
+        el(
+          'div',
+          { className: 'gptb-row' },
+          this.dashBtn('delta-sync', 'gptb-btn-primary', this.callbacks.onDeltaSync, 'Delta Sync'),
+          this.dashBtn('full-sync', '', this.callbacks.onFullSync, 'Full Sync'),
+          this.dashBtn('clear-index', 'gptb-btn-ghost', this.callbacks.onClearIndex, 'Clear Index')
+        )
       ),
       el(
         'div',
         { className: 'gptb-grid-4' },
-        el(
-          'div',
-          { className: 'gptb-metric' },
-          el('span', { className: 'gptb-metric-label' }, 'Indexed Items'),
-          el('span', { className: 'gptb-metric-value', 'data-index-stat': 'media-count' }, (stats?.mediaCount ?? 0).toLocaleString())
-        ),
-        el(
-          'div',
-          { className: 'gptb-metric' },
-          el('span', { className: 'gptb-metric-label' }, 'Enriched Metadata'),
-          el('span', { className: 'gptb-metric-value', 'data-index-stat': 'enriched-count' }, (stats?.enrichedCount ?? 0).toLocaleString())
-        ),
-        el(
-          'div',
-          { className: 'gptb-metric' },
-          el('span', { className: 'gptb-metric-label' }, 'Hash Cache'),
-          el('span', { className: 'gptb-metric-value', 'data-index-stat': 'hash-count' }, (stats?.hashCount ?? 0).toLocaleString())
-        ),
-        el(
-          'div',
-          { className: 'gptb-metric' },
-          el('span', { className: 'gptb-metric-label' }, 'Last Sync'),
-          el('span', { className: 'gptb-metric-sub', 'data-index-stat': 'last-sync' }, lastSyncMs ? formatDate(lastSyncMs) : 'Never synced')
-        )
+        metricCard('Indexed Items', stats?.mediaCount ?? 0, undefined, 'media-count'),
+        metricCard('Enriched Metadata', stats?.enrichedCount ?? 0, undefined, 'enriched-count'),
+        metricCard('Hash Cache', stats?.hashCount ?? 0, undefined, 'hash-count'),
+        metricCard('Last Sync', null, lastSyncMs ? formatDate(lastSyncMs) : 'Never synced', 'last-sync')
       )
     );
   }
 
   private buildBreakdownCard(): HTMLElement {
     const a = this.analysis;
-    const metricCard = (label: string, count: number, sub?: string): HTMLElement =>
-      el(
-        'div',
-        { className: 'gptb-metric' },
-        el('span', { className: 'gptb-metric-label' }, label),
-        el('span', { className: 'gptb-metric-value' }, count.toLocaleString()),
-        sub ? el('span', { className: 'gptb-metric-sub' }, sub) : null
-      );
 
     return el(
       'div',
@@ -239,8 +213,9 @@ export class StorageDashboard {
       el(
         'div',
         { className: 'gptb-grid-4' },
+        metricCard('Total Library', a?.totalItems ?? 0, formatBytes(a?.totalSizeBytes)),
         metricCard('Consuming Quota', a?.consumingCount ?? 0, formatBytes(a?.consumingBytes)),
-        metricCard('Non-Consuming Free', a?.nonConsumingCount ?? 0, formatBytes(a?.nonConsumingBytes)),
+        metricCard('Free (No Quota)', a?.nonConsumingCount ?? 0, formatBytes(a?.nonConsumingBytes)),
         metricCard('Videos', a?.videoCount ?? 0, formatBytes(a?.videoBytes)),
         metricCard('Photos', a?.imageCount ?? 0, formatBytes(a?.imageBytes)),
         metricCard('Live Photos', a?.livePhotoCount ?? 0),

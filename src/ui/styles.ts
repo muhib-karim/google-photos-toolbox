@@ -68,6 +68,10 @@ export const TOOLBOX_CSS = `
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .gptb-root {
   color: var(--gptb-text);
   font-family: inherit;
@@ -468,12 +472,6 @@ export const TOOLBOX_CSS = `
   border-color: var(--gptb-accent-hover);
 }
 
-.gptb-btn-success {
-  background: var(--gptb-success-soft);
-  border-color: rgba(52, 211, 153, 0.45);
-  color: var(--gptb-success);
-}
-
 .gptb-btn-warn {
   background: var(--gptb-warn-soft);
   border-color: rgba(251, 191, 36, 0.45);
@@ -545,19 +543,19 @@ textarea:focus-visible {
 
 .gptb-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .gptb-grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
 .gptb-grid-4 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -570,6 +568,7 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .gptb-metric-label {
@@ -577,6 +576,9 @@ textarea:focus-visible {
   color: var(--gptb-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gptb-metric-value {
@@ -605,8 +607,7 @@ textarea:focus-visible {
 }
 
 .gptb-input,
-.gptb-select,
-.gptb-textarea {
+.gptb-select {
   width: 100%;
   min-height: 40px;
   padding: 8px 11px;
@@ -705,6 +706,15 @@ textarea:focus-visible {
 .gptb-banner-success {
   border-color: rgba(52, 211, 153, 0.4);
   background: var(--gptb-success-soft);
+}
+
+.gptb-banner > .gptb-row {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+[data-role="preview-summary"] .gptb-card-header {
+  margin-top: 10px;
 }
 
 /* Album Picker */
@@ -1053,6 +1063,33 @@ textarea:focus-visible {
 
   .gptb-scroll-area {
     padding: 14px 14px 24px;
+  }
+
+  .gptb-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .gptb-grid-3,
+  .gptb-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gptb-preview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .gptb-media-card {
+    padding: 7px;
+    gap: 5px;
+  }
+
+  .gptb-media-thumb {
+    aspect-ratio: 16 / 10;
+  }
+
+  .gptb-banner > .gptb-row {
+    flex-wrap: wrap;
   }
 
   .gptb-footer-bar {

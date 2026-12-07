@@ -281,6 +281,17 @@ function copyManifestWithVersion(srcPath, destPath) {
   fs.writeFileSync(destPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
+function copyExtensionPopup(destDir, footerLeft, subtitle = '100% client-side bulk organizer') {
+  const popupSrc = path.join(ROOT, 'src/platforms/extension-chromium');
+  const html = fs
+    .readFileSync(path.join(popupSrc, 'popup.html'), 'utf8')
+    .replace('{{SUBTITLE}}', subtitle)
+    .replace('{{FOOTER_LEFT}}', footerLeft)
+    .replace('{{FOOTER_RIGHT}}', `v${VERSION}`);
+  fs.writeFileSync(path.join(destDir, 'popup.html'), html, 'utf8');
+  fs.copyFileSync(path.join(popupSrc, 'popup.js'), path.join(destDir, 'popup.js'));
+}
+
 async function bundleIife(entryPoint, outFile, banner = '') {
   const minifyStylesPlugin = {
     name: 'minify-inline-css',
@@ -392,8 +403,7 @@ async function main() {
     path.join(chromiumSrc, 'manifest.json'),
     path.join(chromiumDir, 'manifest.json'),
   );
-  fs.copyFileSync(path.join(chromiumSrc, 'popup.html'), path.join(chromiumDir, 'popup.html'));
-  fs.copyFileSync(path.join(chromiumSrc, 'popup.js'), path.join(chromiumDir, 'popup.js'));
+  copyExtensionPopup(chromiumDir, 'Chromium MV3');
   writeIcons(path.join(chromiumDir, 'icons'));
   await bundleIife(
     path.join(ROOT, 'src/platforms/entry-extension.ts'),
@@ -411,8 +421,7 @@ async function main() {
     path.join(firefoxDir, 'manifest.json'),
   );
   fs.copyFileSync(path.join(firefoxSrc, 'bridge.js'), path.join(firefoxDir, 'bridge.js'));
-  fs.copyFileSync(path.join(firefoxSrc, 'popup.html'), path.join(firefoxDir, 'popup.html'));
-  fs.copyFileSync(path.join(firefoxSrc, 'popup.js'), path.join(firefoxDir, 'popup.js'));
+  copyExtensionPopup(firefoxDir, 'Firefox WebExtension', 'Firefox Desktop &amp; Android');
   writeIcons(path.join(firefoxDir, 'icons'));
   await bundleIife(
     path.join(ROOT, 'src/platforms/entry-extension.ts'),

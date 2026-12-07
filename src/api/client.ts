@@ -35,13 +35,10 @@ export interface DescriptionBatchEntry extends BatchRpcResult {
   dedupKey: string;
 }
 
-const EWgK9e_FIELD_MASK: readonly unknown[] = [
-  null, null, null, null, null, null, null, null, null, null,
-  null, null, null, null, null, null, null, null, null, null,
-  null, null, null, null, [],
-  null, null, null, null, null, null, null, null, null, null,
-  [],
-];
+const EWgK9e_FIELD_MASK: readonly unknown[] = Array.from(
+  { length: 36 },
+  (_, i) => (i === 24 || i === 35 ? [] : null)
+);
 
 function firstElement(value: unknown): unknown {
   return Array.isArray(value) ? value[0] : undefined;
@@ -68,6 +65,11 @@ export class PhotosApiClient {
     }
   }
 
+  private async callParsed<T>(rpcid: string, payload: unknown, parseResponse: boolean): Promise<T> {
+    const response = await this.transport.request(rpcid, payload);
+    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as T;
+  }
+
   async getItemsByTakenDate(
     timestamp: number | null = null,
     source: string | null = null,
@@ -76,18 +78,14 @@ export class PhotosApiClient {
     parseResponse = true
   ): Promise<LibraryTimelinePage> {
     const sourceCode = source === 'library' ? 1 : source === 'archive' ? 2 : 3;
-    const rpcid = RPC_IDS.GET_ITEMS_BY_TAKEN_DATE;
-    const response = await this.transport.request(rpcid, [pageId, timestamp, pageSize, null, 1, sourceCode]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LibraryTimelinePage;
+    return this.callParsed(RPC_IDS.GET_ITEMS_BY_TAKEN_DATE, [pageId, timestamp, pageSize, null, 1, sourceCode], parseResponse);
   }
 
   async getItemsByUploadedDate(
     pageId: string | null = null,
     parseResponse = true
   ): Promise<LibraryGenericPage> {
-    const rpcid = RPC_IDS.SEARCH;
-    const response = await this.transport.request(rpcid, ['', [[4, 'ra', 0, 0]], pageId]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LibraryGenericPage;
+    return this.callParsed(RPC_IDS.SEARCH, ['', [[4, 'ra', 0, 0]], pageId], parseResponse);
   }
 
   async search(
@@ -95,45 +93,35 @@ export class PhotosApiClient {
     pageId: string | null = null,
     parseResponse = true
   ): Promise<LibraryGenericPage> {
-    const rpcid = RPC_IDS.SEARCH;
-    const response = await this.transport.request(rpcid, [searchQuery, null, pageId]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LibraryGenericPage;
+    return this.callParsed(RPC_IDS.SEARCH, [searchQuery, null, pageId], parseResponse);
   }
 
   async getRemoteMatchesByHash(
     hashArray: string[],
     parseResponse = true
   ): Promise<RemoteMatch[]> {
-    const rpcid = RPC_IDS.GET_REMOTE_MATCHES_BY_HASH;
-    const response = await this.transport.request(rpcid, [hashArray, null, 3, 0]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as RemoteMatch[];
+    return this.callParsed(RPC_IDS.GET_REMOTE_MATCHES_BY_HASH, [hashArray, null, 3, 0], parseResponse);
   }
 
   async getFavoriteItems(
     pageId: string | null = null,
     parseResponse = true
   ): Promise<LibraryGenericPage> {
-    const rpcid = RPC_IDS.SEARCH;
-    const response = await this.transport.request(rpcid, ['Favorites', [[5, '8', 0, 9]], pageId]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LibraryGenericPage;
+    return this.callParsed(RPC_IDS.SEARCH, ['Favorites', [[5, '8', 0, 9]], pageId], parseResponse);
   }
 
   async getTrashItems(
     pageId: string | null = null,
     parseResponse = true
   ): Promise<TrashPage> {
-    const rpcid = RPC_IDS.GET_TRASH_ITEMS;
-    const response = await this.transport.request(rpcid, [pageId]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as TrashPage;
+    return this.callParsed(RPC_IDS.GET_TRASH_ITEMS, [pageId], parseResponse);
   }
 
   async getLockedFolderItems(
     pageId: string | null = null,
     parseResponse = true
   ): Promise<LockedFolderPage> {
-    const rpcid = RPC_IDS.GET_LOCKED_FOLDER_ITEMS;
-    const response = await this.transport.request(rpcid, [pageId]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LockedFolderPage;
+    return this.callParsed(RPC_IDS.GET_LOCKED_FOLDER_ITEMS, [pageId], parseResponse);
   }
 
   async moveItemsToTrash(dedupKeyArray: string[]): Promise<unknown> {
@@ -150,9 +138,7 @@ export class PhotosApiClient {
     pageId: string | null = null,
     parseResponse = true
   ): Promise<LinksPage> {
-    const rpcid = RPC_IDS.GET_SHARED_LINKS;
-    const response = await this.transport.request(rpcid, [pageId, null, 2, null, 3]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as LinksPage;
+    return this.callParsed(RPC_IDS.GET_SHARED_LINKS, [pageId, null, 2, null, 3], parseResponse);
   }
 
   async getAlbums(
@@ -160,9 +146,7 @@ export class PhotosApiClient {
     pageSize = 100,
     parseResponse = true
   ): Promise<AlbumsPage> {
-    const rpcid = RPC_IDS.GET_ALBUMS;
-    const response = await this.transport.request(rpcid, [pageId, null, null, null, 1, null, null, pageSize, [2], 5]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as AlbumsPage;
+    return this.callParsed(RPC_IDS.GET_ALBUMS, [pageId, null, null, null, 1, null, null, pageSize, [2], 5], parseResponse);
   }
 
   async getAlbumPage(
@@ -171,9 +155,7 @@ export class PhotosApiClient {
     authKey: string | null = null,
     parseResponse = true
   ): Promise<AlbumItemsPage> {
-    const rpcid = RPC_IDS.GET_ALBUM_PAGE;
-    const response = await this.transport.request(rpcid, [albumMediaKey, pageId, null, authKey]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as AlbumItemsPage;
+    return this.callParsed(RPC_IDS.GET_ALBUM_PAGE, [albumMediaKey, pageId, null, authKey], parseResponse);
   }
 
   async removeItemsFromAlbum(itemAlbumMediaKeyArray: string[]): Promise<unknown> {
@@ -253,9 +235,7 @@ export class PhotosApiClient {
   }
 
   async getStorageQuota(parseResponse = true): Promise<StorageQuota> {
-    const rpcid = RPC_IDS.GET_STORAGE_QUOTA;
-    const response = await this.transport.request(rpcid, []);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as StorageQuota;
+    return this.callParsed(RPC_IDS.GET_STORAGE_QUOTA, [], parseResponse);
   }
 
   async getDownloadUrl(mediaKeyArray: string[], authKey: string | null = null): Promise<unknown> {
@@ -270,9 +250,7 @@ export class PhotosApiClient {
   }
 
   async checkDownloadToken(dlToken: string, parseResponse = true): Promise<DownloadTokenCheck> {
-    const rpcid = RPC_IDS.CHECK_DOWNLOAD_TOKEN;
-    const response = await this.transport.request(rpcid, [[dlToken]]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as DownloadTokenCheck;
+    return this.callParsed(RPC_IDS.CHECK_DOWNLOAD_TOKEN, [[dlToken]], parseResponse);
   }
 
   async removeItemsFromSharedAlbum(albumMediaKey: string, mediaKeyArray: string[]): Promise<unknown> {
@@ -299,10 +277,8 @@ export class PhotosApiClient {
     pageId: string | null = null,
     parseResponse = true
   ): Promise<PartnerSharedItemsPage> {
-    const rpcid = RPC_IDS.GET_PARTNER_SHARED_MEDIA;
     const requestData = [pageId, null, [null, [[[2, 1]]], [partnerActorId], [null, gaiaId], 1]];
-    const response = await this.transport.request(rpcid, requestData);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as PartnerSharedItemsPage;
+    return this.callParsed(RPC_IDS.GET_PARTNER_SHARED_MEDIA, requestData, parseResponse);
   }
 
   async setItemGeoData(
@@ -340,9 +316,7 @@ export class PhotosApiClient {
     authKey: string | null = null,
     parseResponse = true
   ): Promise<ItemInfo> {
-    const rpcid = RPC_IDS.GET_ITEM_INFO;
-    const response = await this.transport.request(rpcid, [mediaKey, null, authKey, null, albumMediaKey]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as ItemInfo;
+    return this.callParsed(RPC_IDS.GET_ITEM_INFO, [mediaKey, null, authKey, null, albumMediaKey], parseResponse);
   }
 
   async getItemInfoExt(
@@ -350,9 +324,7 @@ export class PhotosApiClient {
     authKey: string | null = null,
     parseResponse = true
   ): Promise<ItemInfoExt> {
-    const rpcid = RPC_IDS.GET_ITEM_INFO_EXT;
-    const response = await this.transport.request(rpcid, [mediaKey, 1, authKey, null, 1]);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as ItemInfoExt;
+    return this.callParsed(RPC_IDS.GET_ITEM_INFO_EXT, [mediaKey, 1, authKey, null, 1], parseResponse);
   }
 
   async getBatchMediaInfo(

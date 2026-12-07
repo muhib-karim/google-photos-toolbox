@@ -33,8 +33,7 @@ const DURATION_UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {
   hrs: 3_600_000,
 };
 
-const SIZE_RE = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]*)$/;
-const DURATION_RE = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]*)$/;
+const UNIT_RE = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]*)$/;
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NUMERIC_RE = /^[+-]?\d+(?:\.\d+)?$/;
 
@@ -48,6 +47,21 @@ function isTruthyFlag(value: string | undefined): boolean {
   return normalized !== 'false' && normalized !== '0' && normalized !== 'no';
 }
 
+function parseScaledNumber(
+  input: string | undefined,
+  units: Readonly<Record<string, number>>
+): number {
+  if (!isNonEmpty(input)) return NaN;
+  const match = UNIT_RE.exec(input.trim());
+  if (!match) return NaN;
+
+  const numeric = Number(match[1]);
+  const multiplier = units[match[2].toLowerCase()];
+  if (!Number.isFinite(numeric) || numeric < 0 || multiplier === undefined) return NaN;
+
+  return Math.round(numeric * multiplier);
+}
+
 /**
  * Parses raw byte strings ("1048576") and human-readable size strings
  * ("10MB", "500 KB", "1.5GB", "2 GiB") into integer bytes.
@@ -56,19 +70,7 @@ function isTruthyFlag(value: string | undefined): boolean {
  * (KiB/MiB/GiB/TiB) use powers of 1024. Returns `NaN` on blank or invalid input.
  */
 export function parseHumanSize(input?: string): number {
-  if (!isNonEmpty(input)) return NaN;
-  const trimmed = input.trim();
-  const match = SIZE_RE.exec(trimmed);
-  if (!match) return NaN;
-
-  const numeric = Number(match[1]);
-  if (!Number.isFinite(numeric) || numeric < 0) return NaN;
-
-  const unit = match[2].toLowerCase();
-  const multiplier = SIZE_UNIT_MULTIPLIERS[unit];
-  if (multiplier === undefined) return NaN;
-
-  return Math.round(numeric * multiplier);
+  return parseScaledNumber(input, SIZE_UNIT_MULTIPLIERS);
 }
 
 /**
@@ -78,35 +80,15 @@ export function parseHumanSize(input?: string): number {
  * Returns `NaN` on blank or invalid input.
  */
 export function parseDurationMs(input?: string): number {
-  if (!isNonEmpty(input)) return NaN;
-  const trimmed = input.trim();
-  const match = DURATION_RE.exec(trimmed);
-  if (!match) return NaN;
-
-  const numeric = Number(match[1]);
-  if (!Number.isFinite(numeric) || numeric < 0) return NaN;
-
-  const unit = match[2].toLowerCase();
-  const multiplier = DURATION_UNIT_MULTIPLIERS[unit];
-  if (multiplier === undefined) return NaN;
-
-  return Math.round(numeric * multiplier);
+  return parseScaledNumber(input, DURATION_UNIT_MULTIPLIERS);
 }
 
-function parseNonNegativeNumber(input?: string): number {
+function parseFiniteNumber(input?: string, nonNegative = false): number {
   if (!isNonEmpty(input)) return NaN;
   const trimmed = input.trim();
   if (!NUMERIC_RE.test(trimmed)) return NaN;
   const num = Number(trimmed);
-  return Number.isFinite(num) && num >= 0 ? num : NaN;
-}
-
-function parseFiniteNumber(input?: string): number {
-  if (!isNonEmpty(input)) return NaN;
-  const trimmed = input.trim();
-  if (!NUMERIC_RE.test(trimmed)) return NaN;
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? num : NaN;
+  return Number.isFinite(num) && (!nonNegative || num >= 0) ? num : NaN;
 }
 
 function parseDateBoundary(input: string | undefined, isUpperBound: boolean): number {
@@ -123,19 +105,18 @@ function parseDateBoundary(input: string | undefined, isUpperBound: boolean): nu
   return Number.isFinite(ms) ? ms : NaN;
 }
 
+/**
+ * Normalizes a string (comma-separated) or string array into trimmed, non-empty strings.
+ */
+export function normalizeStringList(value?: string | string[]): string[] {
+  if (!value) return [];
+  const raw = Array.isArray(value) ? value : value.split(',');
+  return raw.map((v) => v?.trim() ?? '').filter(Boolean);
+}
+
 function normalizeAlbumKeySet(input: string | string[] | undefined): ReadonlySet<string> | null {
-  if (input === undefined) return null;
-  const set = new Set<string>();
-  if (Array.isArray(input)) {
-    for (let i = 0; i < input.length; i++) {
-      const key = input[i]?.trim();
-      if (key) set.add(key);
-    }
-  } else if (typeof input === 'string') {
-    const key = input.trim();
-    if (key) set.add(key);
-  }
-  return set.size > 0 ? set : null;
+  const keys = normalizeStringList(input);
+  return keys.length > 0 ? new Set(keys) : null;
 }
 
 /**
@@ -173,99 +154,91 @@ export function needsExtendedInfo(filter: Filter): boolean {
   return false;
 }
 
+function validateRegex(pattern: string | undefined, label: string): string | null {
+  if (!isNonEmpty(pattern)) return null;
+  try {
+    new RegExp(pattern, 'i');
+    return null;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return `Invalid ${label} regex: ${reason}`;
+  }
+}
+
+function validateRange(
+  lowRaw: string | undefined,
+  highRaw: string | undefined,
+  parseLow: (raw: string) => number,
+  parseHigh: (raw: string) => number,
+  lowLabel: string,
+  highLabel: string,
+  invertedVerb = 'exceed'
+): string | null {
+  const hasLow = isNonEmpty(lowRaw);
+  const hasHigh = isNonEmpty(highRaw);
+  const low = hasLow ? parseLow(lowRaw) : NaN;
+  const high = hasHigh ? parseHigh(highRaw) : NaN;
+  if (hasLow && !Number.isFinite(low)) return `Invalid ${lowLabel}: "${lowRaw}"`;
+  if (hasHigh && !Number.isFinite(high)) return `Invalid ${highLabel}: "${highRaw}"`;
+  if (hasLow && hasHigh && low > high) {
+    return `${lowLabel[0].toUpperCase()}${lowLabel.slice(1)} cannot ${invertedVerb} ${highLabel}`;
+  }
+  return null;
+}
+
 /**
  * Validates regexes, size bounds, resolution bounds, duration bounds,
  * GPS bounding box (allowing antimeridian crossing where west > east),
  * and date interval. Returns `null` if valid, or a human-readable error message.
  */
 export function validateFilter(filter: Filter): string | null {
-  // 1. Regexes
-  if (isNonEmpty(filter.fileNameRegex)) {
-    try {
-      new RegExp(filter.fileNameRegex, 'i');
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      return `Invalid file name regex: ${reason}`;
-    }
-  }
+  const parseNonNeg = (v: string): number => parseFiniteNumber(v, true);
 
-  if (isNonEmpty(filter.descriptionRegex)) {
-    try {
-      new RegExp(filter.descriptionRegex, 'i');
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      return `Invalid description regex: ${reason}`;
-    }
-  }
-
-  // 2. Size bounds
-  const hasLowerSize = isNonEmpty(filter.lowerBoundarySize);
-  const hasHigherSize = isNonEmpty(filter.higherBoundarySize);
-  const lowerSize = hasLowerSize ? parseHumanSize(filter.lowerBoundarySize) : NaN;
-  const higherSize = hasHigherSize ? parseHumanSize(filter.higherBoundarySize) : NaN;
-
-  if (hasLowerSize && !Number.isFinite(lowerSize)) {
-    return `Invalid lower size bound: "${filter.lowerBoundarySize}"`;
-  }
-  if (hasHigherSize && !Number.isFinite(higherSize)) {
-    return `Invalid higher size bound: "${filter.higherBoundarySize}"`;
-  }
-  if (hasLowerSize && hasHigherSize && lowerSize > higherSize) {
-    return 'Lower size bound cannot exceed higher size bound';
-  }
-
-  // 3. Resolution bounds
-  const hasMinW = isNonEmpty(filter.minWidth);
-  const hasMaxW = isNonEmpty(filter.maxWidth);
-  const minW = hasMinW ? parseNonNegativeNumber(filter.minWidth) : NaN;
-  const maxW = hasMaxW ? parseNonNegativeNumber(filter.maxWidth) : NaN;
-  if (hasMinW && !Number.isFinite(minW)) {
-    return `Invalid minimum width: "${filter.minWidth}"`;
-  }
-  if (hasMaxW && !Number.isFinite(maxW)) {
-    return `Invalid maximum width: "${filter.maxWidth}"`;
-  }
-  if (hasMinW && hasMaxW && minW > maxW) {
-    return 'Minimum width cannot exceed maximum width';
-  }
-
-  const hasMinH = isNonEmpty(filter.minHeight);
-  const hasMaxH = isNonEmpty(filter.maxHeight);
-  const minH = hasMinH ? parseNonNegativeNumber(filter.minHeight) : NaN;
-  const maxH = hasMaxH ? parseNonNegativeNumber(filter.maxHeight) : NaN;
-  if (hasMinH && !Number.isFinite(minH)) {
-    return `Invalid minimum height: "${filter.minHeight}"`;
-  }
-  if (hasMaxH && !Number.isFinite(maxH)) {
-    return `Invalid maximum height: "${filter.maxHeight}"`;
-  }
-  if (hasMinH && hasMaxH && minH > maxH) {
-    return 'Minimum height cannot exceed maximum height';
-  }
-
-  // 4. Duration bounds
-  const hasMinDur = isNonEmpty(filter.minDuration);
-  const hasMaxDur = isNonEmpty(filter.maxDuration);
-  const minDur = hasMinDur ? parseDurationMs(filter.minDuration) : NaN;
-  const maxDur = hasMaxDur ? parseDurationMs(filter.maxDuration) : NaN;
-  if (hasMinDur && !Number.isFinite(minDur)) {
-    return `Invalid minimum duration: "${filter.minDuration}"`;
-  }
-  if (hasMaxDur && !Number.isFinite(maxDur)) {
-    return `Invalid maximum duration: "${filter.maxDuration}"`;
-  }
-  if (hasMinDur && hasMaxDur && minDur > maxDur) {
-    return 'Minimum duration cannot exceed maximum duration';
-  }
+  // 1-4. Regexes, size, resolution, and duration bounds
+  const earlyError =
+    validateRegex(filter.fileNameRegex, 'file name') ??
+    validateRegex(filter.descriptionRegex, 'description') ??
+    validateRange(
+      filter.lowerBoundarySize,
+      filter.higherBoundarySize,
+      parseHumanSize,
+      parseHumanSize,
+      'lower size bound',
+      'higher size bound'
+    ) ??
+    validateRange(
+      filter.minWidth,
+      filter.maxWidth,
+      parseNonNeg,
+      parseNonNeg,
+      'minimum width',
+      'maximum width'
+    ) ??
+    validateRange(
+      filter.minHeight,
+      filter.maxHeight,
+      parseNonNeg,
+      parseNonNeg,
+      'minimum height',
+      'maximum height'
+    ) ??
+    validateRange(
+      filter.minDuration,
+      filter.maxDuration,
+      parseDurationMs,
+      parseDurationMs,
+      'minimum duration',
+      'maximum duration'
+    );
+  if (earlyError) return earlyError;
 
   // 5. GPS bounding box (west > east is valid and represents an antimeridian crossing)
   const hasSouth = isNonEmpty(filter.boundSouth);
   const hasWest = isNonEmpty(filter.boundWest);
   const hasNorth = isNonEmpty(filter.boundNorth);
   const hasEast = isNonEmpty(filter.boundEast);
-  const anyGpsBound = hasSouth || hasWest || hasNorth || hasEast;
 
-  if (anyGpsBound) {
+  if (hasSouth || hasWest || hasNorth || hasEast) {
     if (!(hasSouth && hasWest && hasNorth && hasEast)) {
       return 'GPS bounding box requires all four bounds (south, west, north, east)';
     }
@@ -294,27 +267,40 @@ export function validateFilter(filter: Filter): string | null {
   }
 
   // 6. Date interval
-  const hasLowerDate = isNonEmpty(filter.lowerBoundaryDate);
-  const hasHigherDate = isNonEmpty(filter.higherBoundaryDate);
-  const lowerDate = hasLowerDate ? parseDateBoundary(filter.lowerBoundaryDate, false) : NaN;
-  const higherDate = hasHigherDate ? parseDateBoundary(filter.higherBoundaryDate, true) : NaN;
-
-  if (hasLowerDate && !Number.isFinite(lowerDate)) {
-    return `Invalid lower boundary date: "${filter.lowerBoundaryDate}"`;
-  }
-  if (hasHigherDate && !Number.isFinite(higherDate)) {
-    return `Invalid higher boundary date: "${filter.higherBoundaryDate}"`;
-  }
-  if (hasLowerDate && hasHigherDate && lowerDate > higherDate) {
-    return 'Lower boundary date cannot be after higher boundary date';
-  }
-
-  return null;
+  return validateRange(
+    filter.lowerBoundaryDate,
+    filter.higherBoundaryDate,
+    (v) => parseDateBoundary(v, false),
+    (v) => parseDateBoundary(v, true),
+    'lower boundary date',
+    'higher boundary date',
+    'be after'
+  );
 }
 
 export interface CompileFilterOptions {
   applyDateFilter?: boolean;
   excludedDedupKeys?: ReadonlySet<string>;
+}
+
+function inRange(val: number | undefined, min: number, max: number): boolean {
+  return typeof val === 'number' && Number.isFinite(val) && val >= min && val <= max;
+}
+
+function matchBool(
+  filterVal: string | undefined,
+  truthyToken: string,
+  actual: boolean | undefined
+): boolean {
+  if (filterVal === undefined) return true;
+  const flag = Boolean(actual);
+  return filterVal === truthyToken ? flag : !flag;
+}
+
+function parseBounds(low: number, high: number): [boolean, number, number] {
+  const hasLow = Number.isFinite(low);
+  const hasHigh = Number.isFinite(high);
+  return [hasLow || hasHigh, hasLow ? low : -Infinity, hasHigh ? high : Infinity];
 }
 
 /**
@@ -337,45 +323,30 @@ export function compileFilterPredicate(
       ? options.excludedDedupKeys
       : null;
 
-  // Date filter
-  const rawLowerDate = applyDateFilter
-    ? parseDateBoundary(filter.lowerBoundaryDate, false)
-    : NaN;
-  const rawHigherDate = applyDateFilter
-    ? parseDateBoundary(filter.higherBoundaryDate, true)
-    : NaN;
-  const hasLowerDate = Number.isFinite(rawLowerDate);
-  const hasHigherDate = Number.isFinite(rawHigherDate);
-  const hasDateFilter = hasLowerDate || hasHigherDate;
+  // Date, size, resolution, and duration bounds
+  const [hasDateFilter, lowerDate, higherDate] = parseBounds(
+    applyDateFilter ? parseDateBoundary(filter.lowerBoundaryDate, false) : NaN,
+    applyDateFilter ? parseDateBoundary(filter.higherBoundaryDate, true) : NaN
+  );
   const useUploadedDate = filter.dateType === 'uploaded';
   const excludeDateInterval = filter.intervalType === 'exclude';
 
-  // Size bounds
-  const lowerSize = parseHumanSize(filter.lowerBoundarySize);
-  const higherSize = parseHumanSize(filter.higherBoundarySize);
-  const hasLowerSize = Number.isFinite(lowerSize);
-  const hasHigherSize = Number.isFinite(higherSize);
-  const hasSizeFilter = hasLowerSize || hasHigherSize;
-
-  // Resolution bounds
-  const minW = parseNonNegativeNumber(filter.minWidth);
-  const maxW = parseNonNegativeNumber(filter.maxWidth);
-  const hasMinW = Number.isFinite(minW);
-  const hasMaxW = Number.isFinite(maxW);
-  const hasWidthFilter = hasMinW || hasMaxW;
-
-  const minH = parseNonNegativeNumber(filter.minHeight);
-  const maxH = parseNonNegativeNumber(filter.maxHeight);
-  const hasMinH = Number.isFinite(minH);
-  const hasMaxH = Number.isFinite(maxH);
-  const hasHeightFilter = hasMinH || hasMaxH;
-
-  // Duration bounds (ms)
-  const minDur = parseDurationMs(filter.minDuration);
-  const maxDur = parseDurationMs(filter.maxDuration);
-  const hasMinDur = Number.isFinite(minDur);
-  const hasMaxDur = Number.isFinite(maxDur);
-  const hasDurationFilter = hasMinDur || hasMaxDur;
+  const [hasSizeFilter, minSize, maxSize] = parseBounds(
+    parseHumanSize(filter.lowerBoundarySize),
+    parseHumanSize(filter.higherBoundarySize)
+  );
+  const [hasWidthFilter, minW, maxW] = parseBounds(
+    parseFiniteNumber(filter.minWidth, true),
+    parseFiniteNumber(filter.maxWidth, true)
+  );
+  const [hasHeightFilter, minH, maxH] = parseBounds(
+    parseFiniteNumber(filter.minHeight, true),
+    parseFiniteNumber(filter.maxHeight, true)
+  );
+  const [hasDurationFilter, minDur, maxDur] = parseBounds(
+    parseDurationMs(filter.minDuration),
+    parseDurationMs(filter.maxDuration)
+  );
 
   // Enum & boolean flags
   const mediaType = filter.type;
@@ -448,33 +419,13 @@ export function compileFilterPredicate(
       return false;
     }
 
-    if (excludeFavorites && item.isFavorite === true) {
-      return false;
-    }
+    if (excludeFavorites && item.isFavorite === true) return false;
+    if (excludeShared && item.sourceAlbumIsShared === true) return false;
 
-    if (excludeShared && item.sourceAlbumIsShared === true) {
-      return false;
-    }
-
-    if (favorite !== undefined) {
-      const isFav = Boolean(item.isFavorite);
-      if (favorite === 'true' ? !isFav : isFav) return false;
-    }
-
-    if (archived !== undefined) {
-      const isArch = Boolean(item.isArchived);
-      if (archived === 'true' ? !isArch : isArch) return false;
-    }
-
-    if (owned !== undefined) {
-      const isOwn = Boolean(item.isOwned);
-      if (owned === 'true' ? !isOwn : isOwn) return false;
-    }
-
-    if (uploadStatus !== undefined) {
-      const isPartial = Boolean(item.isPartialUpload);
-      if (uploadStatus === 'partial' ? !isPartial : isPartial) return false;
-    }
+    if (!matchBool(favorite, 'true', item.isFavorite)) return false;
+    if (!matchBool(archived, 'true', item.isArchived)) return false;
+    if (!matchBool(owned, 'true', item.isOwned)) return false;
+    if (!matchBool(uploadStatus, 'partial', item.isPartialUpload)) return false;
 
     if (mediaType !== undefined) {
       const isVideo = typeof item.duration === 'number' && item.duration > 0;
@@ -483,76 +434,31 @@ export function compileFilterPredicate(
         if (!isVideo) return false;
       } else if (mediaType === 'live') {
         if (!isLive) return false;
-      } else {
+      } else if (isVideo || isLive) {
         // 'image': neither video nor live photo
-        if (isVideo || isLive) return false;
+        return false;
       }
     }
 
     // Strict GPTK semantics: unknown (null/undefined) never matches strict quality or space bounds
-    if (quality !== undefined) {
-      if (quality === 'original') {
-        if (item.isOriginalQuality !== true) return false;
-      } else {
-        if (item.isOriginalQuality !== false) return false;
-      }
+    if (quality !== undefined && item.isOriginalQuality !== (quality === 'original')) {
+      return false;
     }
-
-    if (space !== undefined) {
-      if (space === 'consuming') {
-        if (item.takesUpSpace !== true) return false;
-      } else {
-        if (item.takesUpSpace !== false) return false;
-      }
+    if (space !== undefined && item.takesUpSpace !== (space === 'consuming')) {
+      return false;
     }
 
     if (hasDateFilter) {
       const ts = useUploadedDate ? item.creationTimestamp : item.timestamp;
-      if (typeof ts !== 'number' || !Number.isFinite(ts)) {
-        return false;
-      }
-      const inInterval =
-        (!hasLowerDate || ts >= rawLowerDate) && (!hasHigherDate || ts <= rawHigherDate);
-      if (excludeDateInterval ? inInterval : !inInterval) {
-        return false;
-      }
+      if (typeof ts !== 'number' || !Number.isFinite(ts)) return false;
+      const inInterval = ts >= lowerDate && ts <= higherDate;
+      if (excludeDateInterval ? inInterval : !inInterval) return false;
     }
 
-    if (hasSizeFilter) {
-      const size = item.size;
-      if (typeof size !== 'number' || !Number.isFinite(size)) {
-        return false;
-      }
-      if (hasLowerSize && size < lowerSize) return false;
-      if (hasHigherSize && size > higherSize) return false;
-    }
-
-    if (hasWidthFilter) {
-      const w = item.resWidth;
-      if (typeof w !== 'number' || !Number.isFinite(w)) {
-        return false;
-      }
-      if (hasMinW && w < minW) return false;
-      if (hasMaxW && w > maxW) return false;
-    }
-
-    if (hasHeightFilter) {
-      const h = item.resHeight;
-      if (typeof h !== 'number' || !Number.isFinite(h)) {
-        return false;
-      }
-      if (hasMinH && h < minH) return false;
-      if (hasMaxH && h > maxH) return false;
-    }
-
-    if (hasDurationFilter) {
-      const dur = item.duration;
-      if (typeof dur !== 'number' || !Number.isFinite(dur)) {
-        return false;
-      }
-      if (hasMinDur && dur < minDur) return false;
-      if (hasMaxDur && dur > maxDur) return false;
-    }
+    if (hasSizeFilter && !inRange(item.size, minSize, maxSize)) return false;
+    if (hasWidthFilter && !inRange(item.resWidth, minW, maxW)) return false;
+    if (hasHeightFilter && !inRange(item.resHeight, minH, maxH)) return false;
+    if (hasDurationFilter && !inRange(item.duration, minDur, maxDur)) return false;
 
     if (needsGeoCoords) {
       const coords = item.geoLocation?.coordinates;
@@ -564,11 +470,7 @@ export function compileFilterPredicate(
         Number.isFinite(coords[0]) &&
         Number.isFinite(coords[1]);
 
-      if (hasLocation !== undefined) {
-        if (hasLocation === 'true' ? !validCoords : validCoords) {
-          return false;
-        }
-      }
+      if (!matchBool(hasLocation, 'true', validCoords)) return false;
 
       if (hasGpsBox) {
         if (!validCoords) return false;
@@ -580,25 +482,21 @@ export function compileFilterPredicate(
         if (lat < south || lat > north) return false;
         if (crossesAntimeridian) {
           if (lng < west && lng > east) return false;
-        } else {
-          if (lng < west || lng > east) return false;
+        } else if (lng < west || lng > east) {
+          return false;
         }
       }
     }
 
     if (fileNameRe !== null) {
       const matched = fileNameRe.test(item.fileName ?? '');
-      if (fileNameExclude ? matched : !matched) {
-        return false;
-      }
+      if (fileNameExclude ? matched : !matched) return false;
     }
 
     if (descRe !== null) {
       const text = item.descriptionFull ?? item.descriptionShort ?? '';
       const matched = descRe.test(text);
-      if (descExclude ? matched : !matched) {
-        return false;
-      }
+      if (descExclude ? matched : !matched) return false;
     }
 
     if (hasAlbumKeyFilter && item.sourceAlbumMediaKey !== undefined) {
@@ -658,6 +556,9 @@ export function sortMediaItems(items: MediaItem[], filter: Filter): MediaItem[] 
     return copy;
   }
 
+  const finiteOr = (v: number | undefined, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+
   switch (effectiveSort) {
     case 'date-desc':
       copy.sort((a, b) => {
@@ -675,20 +576,15 @@ export function sortMediaItems(items: MediaItem[], filter: Filter): MediaItem[] 
 
     case 'size-desc':
       copy.sort((a, b) => {
-        const sa = typeof a.size === 'number' && Number.isFinite(a.size) ? a.size : -1;
-        const sb = typeof b.size === 'number' && Number.isFinite(b.size) ? b.size : -1;
-        const diff = sb - sa;
+        const diff = finiteOr(b.size, -1) - finiteOr(a.size, -1);
         return diff !== 0 ? diff : (b.timestamp ?? 0) - (a.timestamp ?? 0);
       });
       break;
 
     case 'size-asc':
       copy.sort((a, b) => {
-        const sa =
-          typeof a.size === 'number' && Number.isFinite(a.size) ? a.size : Number.MAX_SAFE_INTEGER;
-        const sb =
-          typeof b.size === 'number' && Number.isFinite(b.size) ? b.size : Number.MAX_SAFE_INTEGER;
-        const diff = sa - sb;
+        const diff =
+          finiteOr(a.size, Number.MAX_SAFE_INTEGER) - finiteOr(b.size, Number.MAX_SAFE_INTEGER);
         return diff !== 0 ? diff : (a.timestamp ?? 0) - (b.timestamp ?? 0);
       });
       break;
@@ -697,10 +593,7 @@ export function sortMediaItems(items: MediaItem[], filter: Filter): MediaItem[] 
       copy.sort((a, b) => {
         const qa = getQuotaBytes(a);
         const qb = getQuotaBytes(b);
-        if (qb !== qa) return qb - qa;
-        const sa = typeof a.size === 'number' && Number.isFinite(a.size) ? a.size : -1;
-        const sb = typeof b.size === 'number' && Number.isFinite(b.size) ? b.size : -1;
-        return sb - sa;
+        return qb !== qa ? qb - qa : finiteOr(b.size, -1) - finiteOr(a.size, -1);
       });
       break;
 

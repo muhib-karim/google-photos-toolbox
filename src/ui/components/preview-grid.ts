@@ -46,87 +46,45 @@ export class PreviewGrid {
   public setPreview(preview: DryRunPreview | null): void {
     this.preview = preview;
     this.currentPage = 0;
-    this.selectedKeys.clear();
-
-    if (preview) {
-      if (preview.clusters && preview.clusters.length > 0) {
-        // Default to selecting redundant duplicates so the best copy is preserved safely
-        for (const cluster of preview.clusters) {
-          for (const dup of cluster.duplicates) {
-            this.selectedKeys.add(dup.mediaKey);
-          }
-        }
-      } else {
-        for (const item of preview.items) {
-          this.selectedKeys.add(item.mediaKey);
-        }
-      }
-    }
-
-    this.render();
-    this.emitSelection();
-  }
-
-  public getPreview(): DryRunPreview | null {
-    return this.preview;
+    const keys = !preview
+      ? []
+      : preview.clusters && preview.clusters.length > 0
+        ? // Default to selecting redundant duplicates so the best copy is preserved safely
+          preview.clusters.flatMap((c) => c.duplicates.map((d) => d.mediaKey))
+        : preview.items.map((item) => item.mediaKey);
+    this.replaceSelection(keys);
   }
 
   public getSelectedKeys(): Set<string> {
     return new Set(this.selectedKeys);
   }
 
-  public setSelectedKeys(keys: Iterable<string>): void {
-    this.selectedKeys = new Set(keys);
-    this.render();
-    this.emitSelection();
-  }
-
   public selectAll(): void {
     if (!this.preview) return;
-    this.selectedKeys.clear();
-    if (this.preview.clusters && this.preview.clusters.length > 0) {
-      for (const cluster of this.preview.clusters) {
-        for (const item of cluster.all) {
-          this.selectedKeys.add(item.mediaKey);
-        }
-      }
-    } else {
-      for (const item of this.preview.items) {
-        this.selectedKeys.add(item.mediaKey);
-      }
-    }
-    this.render();
-    this.emitSelection();
+    const keys =
+      this.preview.clusters && this.preview.clusters.length > 0
+        ? this.preview.clusters.flatMap((c) => c.all.map((item) => item.mediaKey))
+        : this.preview.items.map((item) => item.mediaKey);
+    this.replaceSelection(keys);
   }
 
   public selectDuplicatesOnly(): void {
     if (!this.preview) return;
-    this.selectedKeys.clear();
-    if (this.preview.clusters && this.preview.clusters.length > 0) {
-      for (const cluster of this.preview.clusters) {
-        for (const dup of cluster.duplicates) {
-          this.selectedKeys.add(dup.mediaKey);
-        }
-      }
-    } else {
-      for (const item of this.preview.items) {
-        if (item.isDuplicate) {
-          this.selectedKeys.add(item.mediaKey);
-        }
-      }
-    }
-    this.render();
-    this.emitSelection();
+    const keys =
+      this.preview.clusters && this.preview.clusters.length > 0
+        ? this.preview.clusters.flatMap((c) => c.duplicates.map((d) => d.mediaKey))
+        : this.preview.items.filter((item) => item.isDuplicate).map((item) => item.mediaKey);
+    this.replaceSelection(keys);
   }
 
   public clearSelection(): void {
-    this.selectedKeys.clear();
-    this.render();
-    this.emitSelection();
+    this.replaceSelection([]);
   }
 
-  public getPage(): number {
-    return this.currentPage;
+  private replaceSelection(keys: Iterable<string>): void {
+    this.selectedKeys = new Set(keys);
+    this.render();
+    this.emitSelection();
   }
 
   public getTotalPages(): number {
@@ -193,7 +151,7 @@ export class PreviewGrid {
         { className: 'gptb-metric' },
         el('span', { className: 'gptb-metric-label' }, 'Total Size'),
         el('span', { className: 'gptb-metric-value', 'data-stat': 'total-bytes' }, formatBytes(preview.totalBytes)),
-        el('span', { className: 'gptb-metric-sub' }, preview.source)
+        el('span', { className: 'gptb-metric-sub' }, `matched in ${preview.source}`)
       ),
       el(
         'div',

@@ -21,7 +21,9 @@
       }
       body {
         margin: 0;
+        min-width: 280px;
         width: 300px;
+        max-width: 340px;
         padding: 14px;
         background: var(--bg);
         color: var(--text);
@@ -112,7 +114,7 @@
       <div class="badge-icon" aria-hidden="true">PT</div>
       <div>
         <h1 class="title">Google Photos Toolbox</h1>
-        <p class="subtitle">100% client-side bulk organizer</p>
+        <p class="subtitle">{{SUBTITLE}}</p>
       </div>
     </div>
     <div class="card">
@@ -123,8 +125,8 @@
     </div>
     <button id="primary-btn" class="btn" type="button">Open Toolbox</button>
     <div class="footer">
-      <span>Chromium MV3</span>
-      <span>v1.0.0</span>
+      <span>{{FOOTER_LEFT}}</span>
+      <span>{{FOOTER_RIGHT}}</span>
     </div>
     <script src="popup.js"></script>
   </body>

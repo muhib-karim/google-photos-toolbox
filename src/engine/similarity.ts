@@ -245,6 +245,15 @@ function getReclaimableItemBytes(item: MediaItem): number {
   return 0;
 }
 
+function initDsu(n: number): { parent: Int32Array; rank: Uint8Array } {
+  const parent = new Int32Array(n);
+  const rank = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    parent[i] = i;
+  }
+  return { parent, rank };
+}
+
 function dsuFind(parent: Int32Array, x: number): number {
   let root = x;
   while (parent[root] !== root) {
@@ -326,6 +335,20 @@ function buildClustersFromGroups(groups: MediaItem[][]): SimilarityCluster[] {
   }
 
   return clusters;
+}
+
+function collectDsuClusters(items: MediaItem[], parent: Int32Array): SimilarityCluster[] {
+  const componentMap = new Map<number, MediaItem[]>();
+  for (let i = 0; i < items.length; i++) {
+    const root = dsuFind(parent, i);
+    let list = componentMap.get(root);
+    if (!list) {
+      list = [];
+      componentMap.set(root, list);
+    }
+    list.push(items[i]);
+  }
+  return buildClustersFromGroups(Array.from(componentMap.values()));
 }
 
 function extractBitSlice(
@@ -426,11 +449,7 @@ export async function clusterByMultiIndexHashing(
   const tailBits = bits & 31;
   const lastWordMask = tailBits === 0 ? 0xffffffff : ((1 << tailBits) - 1) >>> 0;
 
-  const parent = new Int32Array(n);
-  const rank = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    parent[i] = i;
-  }
+  const { parent, rank } = initDsu(n);
 
   const numTables = maxDist + 1;
   const baseBlockLen = Math.floor(bits / numTables);
@@ -494,6 +513,24 @@ export async function clusterByMultiIndexHashing(
 
   let lastYieldAt = Date.now();
 
+  const scanLinearFrom = (i: number, offI: number): void => {
+    for (let j = i + 1; j < n; j++) {
+      if (dsuFind(parent, i) === dsuFind(parent, j)) continue;
+      if (
+        hammingWithinLimit(
+          packedWords,
+          offI,
+          j * wordsPerHash,
+          wordsPerHash,
+          lastWordMask,
+          maxDist
+        )
+      ) {
+        dsuUnion(parent, rank, i, j);
+      }
+    }
+  };
+
   if (useLinearScan) {
     for (let i = 0; i < n; i++) {
       if ((i & 255) === 0) {
@@ -505,22 +542,7 @@ export async function clusterByMultiIndexHashing(
         }
       }
 
-      const offI = i * wordsPerHash;
-      for (let j = i + 1; j < n; j++) {
-        if (dsuFind(parent, i) === dsuFind(parent, j)) continue;
-        if (
-          hammingWithinLimit(
-            packedWords,
-            offI,
-            j * wordsPerHash,
-            wordsPerHash,
-            lastWordMask,
-            maxDist
-          )
-        ) {
-          dsuUnion(parent, rank, i, j);
-        }
-      }
+      scanLinearFrom(i, i * wordsPerHash);
     }
   } else {
     const checkedBy = new Int32Array(n).fill(-1);
@@ -551,21 +573,7 @@ export async function clusterByMultiIndexHashing(
       }
 
       if (estimatedHits > remaining * 0.5 && remaining > 64) {
-        for (let j = i + 1; j < n; j++) {
-          if (dsuFind(parent, i) === dsuFind(parent, j)) continue;
-          if (
-            hammingWithinLimit(
-              packedWords,
-              offI,
-              j * wordsPerHash,
-              wordsPerHash,
-              lastWordMask,
-              maxDist
-            )
-          ) {
-            dsuUnion(parent, rank, i, j);
-          }
-        }
+        scanLinearFrom(i, offI);
         continue;
       }
 
@@ -600,18 +608,7 @@ export async function clusterByMultiIndexHashing(
 
   options?.onProgress?.(n, n);
 
-  const componentMap = new Map<number, MediaItem[]>();
-  for (let i = 0; i < n; i++) {
-    const root = dsuFind(parent, i);
-    let list = componentMap.get(root);
-    if (!list) {
-      list = [];
-      componentMap.set(root, list);
-    }
-    list.push(items[i]);
-  }
-
-  return buildClustersFromGroups(Array.from(componentMap.values()));
+  return collectDsuClusters(items, parent);
 }
 
 /**
@@ -622,11 +619,7 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
   const n = items.length;
   if (n < 2) return [];
 
-  const parent = new Int32Array(n);
-  const rank = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    parent[i] = i;
-  }
+  const { parent, rank } = initDsu(n);
 
   const byDedupKey = new Map<string, number>();
   const bySignature = new Map<string, number>();
@@ -660,18 +653,34 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
     }
   }
 
-  const componentMap = new Map<number, MediaItem[]>();
-  for (let i = 0; i < n; i++) {
-    const root = dsuFind(parent, i);
-    let list = componentMap.get(root);
-    if (!list) {
-      list = [];
-      componentMap.set(root, list);
+  return collectDsuClusters(items, parent);
+}
+
+function rasterizeToRgba(
+  source: CanvasImageSource,
+  w: number,
+  h: number
+): { rgba: Uint8ClampedArray; width: number; height: number } | null {
+  let ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
+  if (typeof OffscreenCanvas === 'function') {
+    ctx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Failed to acquire OffscreenCanvas 2D context');
     }
-    list.push(items[i]);
+  } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Failed to acquire HTMLCanvasElement 2D context');
+    }
+  } else {
+    return null;
   }
 
-  return buildClustersFromGroups(Array.from(componentMap.values()));
+  ctx.drawImage(source, 0, 0, w, h);
+  return { rgba: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
 }
 
 async function defaultDecodeBlobToRgba(
@@ -679,33 +688,12 @@ async function defaultDecodeBlobToRgba(
   targetWidth: number,
   targetHeight: number
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number }> {
-  // Primary path: createImageBitmap + OffscreenCanvas (works on Desktop, Chrome Android, Firefox, Workers)
+  // Primary path: createImageBitmap + OffscreenCanvas/canvas (Desktop, Chrome Android, Firefox, Workers)
   if (typeof createImageBitmap === 'function') {
     const bitmap = await createImageBitmap(blob);
     try {
-      if (typeof OffscreenCanvas === 'function') {
-        const canvas = new OffscreenCanvas(targetWidth, targetHeight);
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          throw new Error('Failed to acquire OffscreenCanvas 2D context');
-        }
-        ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
-        const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-        return { rgba: imageData.data, width: targetWidth, height: targetHeight };
-      }
-
-      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-        const canvas = document.createElement('canvas');
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          throw new Error('Failed to acquire HTMLCanvasElement 2D context');
-        }
-        ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
-        const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-        return { rgba: imageData.data, width: targetWidth, height: targetHeight };
-      }
+      const decoded = rasterizeToRgba(bitmap, targetWidth, targetHeight);
+      if (decoded) return decoded;
     } finally {
       if (typeof bitmap.close === 'function') {
         bitmap.close();
@@ -728,16 +716,8 @@ async function defaultDecodeBlobToRgba(
         el.onerror = () => reject(new Error('Failed to decode thumbnail image'));
         el.src = objectUrl;
       });
-      const canvas = document.createElement('canvas');
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) {
-        throw new Error('Failed to acquire fallback canvas 2D context');
-      }
-      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-      return { rgba: imageData.data, width: targetWidth, height: targetHeight };
+      const decoded = rasterizeToRgba(img, targetWidth, targetHeight);
+      if (decoded) return decoded;
     } finally {
       URL.revokeObjectURL(objectUrl);
     }

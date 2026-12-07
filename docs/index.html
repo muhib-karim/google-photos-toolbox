@@ -210,13 +210,13 @@
 
       /* Hero */
       .hero {
-        padding: 64px 0 42px;
+        padding: 40px 0 32px;
       }
 
       .hero-grid {
         display: grid;
-        grid-template-columns: 1.2fr 0.8fr;
-        gap: 32px;
+        grid-template-columns: 1.24fr 0.76fr;
+        gap: 28px;
         align-items: center;
       }
 
@@ -267,8 +267,14 @@
       .hero-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 12px;
-        margin-bottom: 18px;
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+
+      .hero-actions .btn {
+        padding: 0 15px;
+        font-size: 13.5px;
+        white-space: nowrap;
       }
 
       .demo-pill-row {
@@ -351,11 +357,11 @@
 
       /* Sections */
       section {
-        padding: 46px 0;
+        padding: 34px 0;
       }
 
       .section-head {
-        margin-bottom: 24px;
+        margin-bottom: 20px;
       }
 
       .section-kicker {
@@ -688,6 +694,62 @@
         font-size: 12.5px;
       }
 
+      .gallery-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .gallery-mobile-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 320px));
+        justify-content: center;
+        gap: 22px;
+        margin-top: 20px;
+      }
+
+      .gallery-card {
+        margin: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        overflow: hidden;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      }
+
+      .gallery-card img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+
+      .gallery-card figcaption {
+        padding: 12px 14px;
+        border-top: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .gallery-card figcaption strong {
+        color: var(--text);
+        display: block;
+        margin-bottom: 2px;
+      }
+
+      .poster-frame {
+        margin-top: 22px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border-strong);
+        overflow: hidden;
+        box-shadow: 0 20px 56px rgba(0, 0, 0, 0.45);
+      }
+
+      .poster-frame img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+
       footer {
         border-top: 1px solid var(--border);
         padding: 32px 0 48px;
@@ -707,7 +769,9 @@
         .bench-results-grid,
         .install-grid,
         .feature-grid,
-        .safety-grid {
+        .safety-grid,
+        .gallery-grid,
+        .gallery-mobile-row {
           grid-template-columns: 1fr;
         }
 
@@ -730,15 +794,15 @@
     <header class="nav">
       <div class="container nav-inner">
         <a class="brand" href="#">
-          <img src="./assets/logo.svg" alt="Google Photos Toolbox" />
+          <img src="./assets/brand/logo.svg" alt="Google Photos Toolbox" />
           <span>Google Photos Toolbox</span>
-          <span class="ver-pill">v1.0.1</span>
+          <span class="ver-pill">v1.1.0</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="#live-benchmark">Live Benchmark</a>
-          <a href="#benchmarks">Head-to-Head</a>
-          <a href="#install">Desktop &amp; Mobile Install</a>
-          <a href="#features">Features</a>
+          <a href="#benchmarks">Benchmarks</a>
+          <a href="#screenshots">Screenshots</a>
+          <a href="#install">Install</a>
           <a href="#safety">Security</a>
           <a href="https://github.com/muhib-karim/google-photos-toolbox" target="_blank" rel="noopener">GitHub</a>
         </nav>
@@ -798,7 +862,7 @@
                 <div class="stat-label">Synthetic Media Items</div>
               </div>
               <div class="stat-box">
-                <div class="stat-val ok" id="stat-filter-ms">17.9 ms</div>
+                <div class="stat-val ok" id="stat-filter-ms">4.5 ms</div>
                 <div class="stat-label">9-Filter Single-Pass (50k)</div>
               </div>
               <div class="stat-box">
@@ -806,7 +870,7 @@
                 <div class="stat-label">Visual &amp; Exact Duplicates</div>
               </div>
               <div class="stat-box">
-                <div class="stat-val" id="stat-bundle">57.3 KB</div>
+                <div class="stat-val" id="stat-bundle">55.0 KB</div>
                 <div class="stat-label">Gzipped Userscript Size</div>
               </div>
             </div>
@@ -884,51 +948,51 @@
               <div class="bar-item">
                 <div class="bar-header">
                   <span>1. Repeat Multi-Filter Query (50,000 items, 9 filters, 80 ms RTT floor)</span>
-                  <span class="speedup-badge" id="bar-repeat-badge">472.8× faster</span>
+                  <span class="speedup-badge" id="bar-repeat-badge">1,875.6× faster (ARM64) · 1,417.5× (x86_64)</span>
                 </div>
                 <div class="bar-row">
                   <span>GPTK v3.3.1</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val" id="bar-repeat-legacy">8,440.18 ms</span>
+                  <span class="bar-val" id="bar-repeat-legacy">8,346.76 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>Toolbox</span>
                   <div class="bar-track"><div class="bar-fill gptb" style="width: 1.5%;"></div></div>
-                  <span class="bar-val" id="bar-repeat-gptb">17.85 ms</span>
+                  <span class="bar-val" id="bar-repeat-gptb">4.45 ms</span>
                 </div>
               </div>
 
               <div class="bar-item">
                 <div class="bar-header">
                   <span>2. Pure CPU Multi-Filter Pipeline (50,000 items, 9 filters)</span>
-                  <span class="speedup-badge" id="bar-cpu-badge">6.7× faster</span>
+                  <span class="speedup-badge" id="bar-cpu-badge">14.1× faster (x86_64) · 6.0× (ARM64)</span>
                 </div>
                 <div class="bar-row">
                   <span>GPTK Multi-Pass</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val" id="bar-cpu-legacy">120.18 ms</span>
+                  <span class="bar-val" id="bar-cpu-legacy">83.42 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>Toolbox Fused</span>
-                  <div class="bar-track"><div class="bar-fill gptb" style="width: 14.9%;"></div></div>
-                  <span class="bar-val" id="bar-cpu-gptb">17.85 ms</span>
+                  <div class="bar-track"><div class="bar-fill gptb" style="width: 7.1%;"></div></div>
+                  <span class="bar-val" id="bar-cpu-gptb">5.93 ms</span>
                 </div>
               </div>
 
               <div class="bar-item">
                 <div class="bar-header">
                   <span>3. Visual Similarity Clustering (10,000 × 64-bit dHash, 0.95 threshold)</span>
-                  <span class="speedup-badge" id="bar-mih-badge">14.3× faster</span>
+                  <span class="speedup-badge" id="bar-mih-badge">12.1× faster (ARM64) · 5.4× (x86_64)</span>
                 </div>
                 <div class="bar-row">
                   <span>O(n²) Brute</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val" id="bar-mih-legacy">1,245.58 ms</span>
+                  <span class="bar-val" id="bar-mih-legacy">292.48 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>Toolbox MIH</span>
-                  <div class="bar-track"><div class="bar-fill gptb" style="width: 7%;"></div></div>
-                  <span class="bar-val" id="bar-mih-gptb">86.83 ms</span>
+                  <div class="bar-track"><div class="bar-fill gptb" style="width: 8.2%;"></div></div>
+                  <span class="bar-val" id="bar-mih-gptb">24.11 ms</span>
                 </div>
               </div>
 
@@ -969,17 +1033,17 @@
               <div class="bar-item">
                 <div class="bar-header">
                   <span>6. UI Log Throughput (10,000 log lines)</span>
-                  <span class="speedup-badge">336.2× faster</span>
+                  <span class="speedup-badge">279.1× faster (x86_64) · 197.7× (ARM64)</span>
                 </div>
                 <div class="bar-row">
                   <span>Unbounded Log</span>
                   <div class="bar-track"><div class="bar-fill legacy" style="width: 100%;"></div></div>
-                  <span class="bar-val">5,100.42 ms</span>
+                  <span class="bar-val">1,500.06 ms</span>
                 </div>
                 <div class="bar-row">
                   <span>RingLog (500 cap)</span>
                   <div class="bar-track"><div class="bar-fill gptb" style="width: 1.5%;"></div></div>
-                  <span class="bar-val">15.17 ms</span>
+                  <span class="bar-val">5.38 ms</span>
                 </div>
               </div>
             </div>
@@ -988,48 +1052,48 @@
               <table>
                 <thead>
                   <tr>
-                    <th>Benchmark (Node v24.22.1, arm64)</th>
-                    <th>Legacy Baseline</th>
-                    <th>Google Photos Toolbox</th>
+                    <th>Benchmark (Dual-Arch Verified)</th>
+                    <th>ARM64 (Node 24)</th>
+                    <th>x86_64 Cloud (Node 22)</th>
                     <th>Measured Advantage</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <td>Repeat 9-Filter Query (50k items)</td>
-                    <td>8,440.18 ms (104 RPC waves + filter)</td>
-                    <td>17.85 ms (IndexedDB + fused pass)</td>
-                    <td><strong>472.8× faster</strong> (zero network RTT)</td>
+                    <td>8,346.76 ms &rarr; <strong>4.45 ms</strong></td>
+                    <td>8,403.42 ms &rarr; <strong>5.93 ms</strong></td>
+                    <td><strong>1,875.6× / 1,417.5×</strong> (zero RTT)</td>
                   </tr>
                   <tr>
                     <td>Pure CPU Multi-Filter (50k items)</td>
-                    <td>120.18 ms (multi-pass + spread clone)</td>
-                    <td>17.85 ms (fused closure, 0 clones)</td>
-                    <td><strong>6.7× faster</strong> (exact parity)</td>
+                    <td>26.76 ms &rarr; <strong>4.45 ms</strong></td>
+                    <td>83.42 ms &rarr; <strong>5.93 ms</strong></td>
+                    <td><strong>6.0× / 14.1×</strong> (exact parity)</td>
                   </tr>
                   <tr>
                     <td>Similarity Clustering (10k @ 0.95)</td>
-                    <td>1,245.58 ms (O(n²) pairwise scan)</td>
-                    <td>86.83 ms (Uint32Array MIH buckets)</td>
-                    <td><strong>14.3× faster</strong> (100% parity)</td>
+                    <td>292.48 ms &rarr; <strong>24.11 ms</strong></td>
+                    <td>517.47 ms &rarr; <strong>95.96 ms</strong></td>
+                    <td><strong>12.1× / 5.4×</strong> (100% parity)</td>
                   </tr>
                   <tr>
                     <td>Album Ordering (1,000 items)</td>
-                    <td>1,000 sequential <code>QD9nKf</code> calls</td>
-                    <td>2 batched <code>QD9nKf</code> requests</td>
-                    <td><strong>500× fewer requests</strong></td>
+                    <td>1,000 &rarr; <strong>2 POSTs</strong></td>
+                    <td>1,000 &rarr; <strong>2 POSTs</strong></td>
+                    <td><strong>500× fewer HTTP requests</strong></td>
                   </tr>
                   <tr>
                     <td>Metadata Edits (1,000 items)</td>
-                    <td>2,000 single-RPC HTTP POSTs</td>
-                    <td>100 multiplexed 20× POSTs</td>
+                    <td>2,000 &rarr; <strong>100 POSTs</strong></td>
+                    <td>2,000 &rarr; <strong>100 POSTs</strong></td>
                     <td><strong>20× fewer HTTP round-trips</strong></td>
                   </tr>
                   <tr>
                     <td>UI Log Stress (10,000 lines)</td>
-                    <td>5,100.42 ms (10,000 unbounded nodes)</td>
-                    <td>15.17 ms (500-cap <code>RingLog</code>)</td>
-                    <td><strong>336.2× faster</strong>, O(1) memory</td>
+                    <td>1,124.74 ms &rarr; <strong>5.69 ms</strong></td>
+                    <td>1,500.06 ms &rarr; <strong>5.38 ms</strong></td>
+                    <td><strong>197.7× / 279.1×</strong>, O(1) memory</td>
                   </tr>
                 </tbody>
               </table>
@@ -1044,6 +1108,68 @@
               adaptive concurrency + jittered backoff + resumable IndexedDB checkpoints so large
               jobs finish smoothly without hitting 429 storms.
             </div>
+            <div class="poster-frame">
+              <img src="./assets/brand/poster.png" alt="Google Photos Toolbox Architecture & Performance Evidence Poster" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenshots">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker">Captured Live on Real Headless Chromium (2× Retina)</div>
+            <h2>Desktop Command Drawer &amp; Mobile Bottom Sheet</h2>
+            <p class="section-desc">
+              Every screenshot below was rendered directly from the compiled Shadow DOM bundle across
+              1440×900 desktop and 390×844 touch mobile viewports during our automated multi-browser E2E suite.
+            </p>
+          </div>
+          <div class="gallery-grid">
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/desktop-dashboard.png" alt="Desktop Storage Dashboard with Quota Bar and Local Index Health" loading="lazy" />
+              <figcaption>
+                <strong>Storage Dashboard &amp; Local Index</strong>
+                Live quota meter, IndexedDB cache telemetry, balanced 8-metric library breakdown, and 1-click Smart Recipes.
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/desktop-filter-preview.png" alt="Desktop 50,000-Item Dry-Run Filter Preview Grid" loading="lazy" />
+              <figcaption>
+                <strong>50,000-Photo Dry-Run Preview</strong>
+                Inspect exact matched counts, quota-consuming bytes, query timing, and windowed thumbnail cards before mutating anything.
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/desktop-actions-canary.png" alt="Desktop Actions Panel with 1-Item Canary Mode and Inline 2-Step Arm/Confirm" loading="lazy" />
+              <figcaption>
+                <strong>Canary Mode &amp; Inline 2-Step Confirmation</strong>
+                Test any bulk action on 1 single item first with an explicit inline Arm &rarr; Confirm guard (zero native popups).
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/showcase-hero.png" alt="Interactive 50,000-Photo Showcase Site and Live CPU Benchmark" loading="lazy" />
+              <figcaption>
+                <strong>Interactive 50k Sandbox &amp; Live Benchmark</strong>
+                Run our exact filter, MIH deduplication, and RingLog benchmarks directly in your own browser engine.
+              </figcaption>
+            </figure>
+          </div>
+          <div class="gallery-mobile-row">
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/mobile-bottom-sheet.png" alt="Mobile Touch Bottom Sheet Storage Dashboard (390x844)" loading="lazy" />
+              <figcaption>
+                <strong>Mobile Bottom Sheet (390×844)</strong>
+                Zero horizontal overflow, safe-area inset padding, horizontal swipeable tabs, and 44px+ touch targets.
+              </figcaption>
+            </figure>
+            <figure class="gallery-card">
+              <img src="./assets/screenshots/mobile-filter-preview.png" alt="Mobile Filter & Dry-Run Preview Results (390x844)" loading="lazy" />
+              <figcaption>
+                <strong>Mobile Dry-Run Preview</strong>
+                Space Hogs recipe filtering 50,000 items right inside a phone-sized viewport with sticky Stop/Progress bar.
+              </figcaption>
+            </figure>
           </div>
         </div>
       </section>

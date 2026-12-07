@@ -302,7 +302,6 @@ export interface GeoEditParams {
 }
 
 export interface EngineSettings {
-  maxConcurrentSingleApiReq: number;
   maxConcurrentBatchApiReq: number;
   operationSize: number;
   lockedFolderOpSize: number;
@@ -320,7 +319,6 @@ export interface EngineSettings {
 }
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
-  maxConcurrentSingleApiReq: 12,
   maxConcurrentBatchApiReq: 4,
   operationSize: 250,
   lockedFolderOpSize: 100,
@@ -518,6 +516,5 @@ declare global {
     gptb?: unknown;
     gptkApi?: unknown;
     gptkCore?: unknown;
-    gptkApiUtils?: unknown;
   }
 }

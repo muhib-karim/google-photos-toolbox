@@ -1,3 +1,5 @@
+import { formatBytes as formatEngineBytes } from '../engine/recipes';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export type ElAttrValue = string | boolean | number | undefined;
@@ -75,9 +77,7 @@ export function svgIcon(pathD: string, size = 18, viewBox = '0 0 24 24'): SVGSVG
  * Removes all child nodes using DOM primitives only.
  */
 export function clearChildren(node: Element): void {
-  while (node.firstChild) {
-    node.removeChild(node.firstChild);
-  }
+  node.replaceChildren();
 }
 
 /**
@@ -87,19 +87,7 @@ export function formatBytes(bytes?: number): string {
   if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) {
     return '—';
   }
-  if (bytes === 0) return '0 B';
-
-  const sign = bytes < 0 ? '-' : '';
-  const abs = Math.abs(bytes);
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
-  const exp = Math.min(Math.floor(Math.log(abs) / Math.log(1024)), units.length - 1);
-  const value = abs / Math.pow(1024, exp);
-
-  if (exp === 0) {
-    return `${sign}${Math.round(value)} B`;
-  }
-  const formatted = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-  return `${sign}${formatted} ${units[exp]}`;
+  return bytes < 0 ? `-${formatEngineBytes(-bytes)}` : formatEngineBytes(bytes);
 }
 
 /**
@@ -157,12 +145,10 @@ export const ICONS = {
   sparkles:
     'M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z',
   lock: 'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z',
-  warning: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
   check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
   play: 'M8 5v14l11-7z',
   stop: 'M6 6h12v12H6z',
   download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z',
   copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
   trash: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
-  upload: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
 } as const;

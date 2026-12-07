@@ -1,8 +1,4 @@
-import {
-  ApiRequestError,
-  TaskStoppedError,
-  isApiRejection,
-} from '../api/batchexecute';
+import { TaskStoppedError, isApiRejection } from '../api/batchexecute';
 import type { PhotosApiClient } from '../api/client';
 import type { LibraryIndexStore } from '../storage/idb-index';
 import {
@@ -344,24 +340,113 @@ interface ChunkRunnerOptions<T> {
   succeededKeysOut?: Set<string>;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
+interface ActionContext {
+  actionId: ActionId;
+  workItems: MediaItem[];
+  params: ActionExecutorRunParams;
+  settings: EngineSettings;
+  state: ExecutionState;
+  isActive: () => boolean;
+  onChunkSucceeded: () => Promise<void>;
+  onProgress: (delta: number) => void;
+  onLog?: (level: LogLevel, message: string) => void;
 }
 
-function isBisectableRejection(error: unknown): boolean {
-  if (!isApiRejection(error)) return false;
-  if (error instanceof ApiRequestError && error.retryable) return false;
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'retryable' in error &&
-    (error as { retryable?: unknown }).retryable === true
-  ) {
-    return false;
-  }
-  return true;
+const getMediaKey = (item: MediaItem): string => item.mediaKey;
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
+
+function markNotProcessed<T>(
+  state: ExecutionState,
+  items: readonly T[],
+  getKey: (item: T) => string
+): void {
+  for (const item of items) {
+    const key = getKey(item);
+    if (!state.appliedKeys.has(key) && !state.failedKeys.has(key)) {
+      state.notProcessedKeys.add(key);
+    }
+  }
+}
+
+function recordRejection(
+  state: ExecutionState,
+  onLog?: (level: LogLevel, message: string) => void,
+  capMessage?: string
+): boolean {
+  state.rejectionsWithoutSuccess++;
+  if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
+    if (!state.capExceeded) {
+      state.capExceeded = true;
+      if (capMessage) onLog?.('error', capMessage);
+    }
+    return true;
+  }
+  return false;
+}
+
+async function runChunkPool<T>(
+  chunks: T[][],
+  concurrency: number,
+  state: ExecutionState,
+  isActive: () => boolean,
+  getKey: (item: T) => string,
+  processChunk: (chunk: T[]) => Promise<void>
+): Promise<void> {
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), chunks.length);
+
+  const worker = async (): Promise<void> => {
+    while (nextIdx < chunks.length) {
+      if (!isActive()) {
+        state.stopped = true;
+        break;
+      }
+      if (state.stopped || state.capExceeded) {
+        break;
+      }
+      const idx = nextIdx++;
+      await processChunk(chunks[idx]);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  // Mark any chunks that were never started as notProcessed.
+  while (nextIdx < chunks.length) {
+    markNotProcessed(state, chunks[nextIdx++], getKey);
+  }
+}
+
+const SIMPLE_BATCH_DISPATCH: Partial<
+  Record<
+    ActionId,
+    (api: PhotosApiClient, dedupKeys: string[], geoParams?: GeoEditParams) => Promise<unknown>
+  >
+> = {
+  toTrash: (api, keys) => api.moveItemsToTrash(keys),
+  restoreTrash: (api, keys) => api.restoreFromTrash(keys),
+  toArchive: (api, keys) => api.setArchive(keys, true),
+  unArchive: (api, keys) => api.setArchive(keys, false),
+  toFavorite: (api, keys) => api.setFavorite(keys, true),
+  unFavorite: (api, keys) => api.setFavorite(keys, false),
+  lock: (api, keys) => api.moveToLockedFolder(keys),
+  unLock: (api, keys) => api.removeFromLockedFolder(keys),
+  deleteGeoData: (api, keys) => api.deleteItemGeoData(keys),
+  setGeoData: (api, keys, geo) => {
+    if (!geo) throw new Error('setGeoData requires geoParams.');
+    return api.setItemGeoData(
+      keys,
+      geo.center,
+      geo.visible1,
+      geo.visible2,
+      geo.scale,
+      geo.gMapsPlaceId
+    );
+  },
+};
 
 function splitIntoChunks<T>(items: T[], chunkSize: number): T[][] {
   const safeSize = Math.max(1, Math.floor(chunkSize));
@@ -601,9 +686,7 @@ export class ActionExecutor {
     // Check stop before prep or main action.
     if (!isActive()) {
       state.stopped = true;
-      for (const item of workItems) {
-        state.notProcessedKeys.add(item.mediaKey);
-      }
+      markNotProcessed(state, workItems, getMediaKey);
       return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
     }
 
@@ -620,7 +703,7 @@ export class ActionExecutor {
 
       await this.runConcurrentChunks({
         items: workItems,
-        getKey: (item) => item.mediaKey,
+        getKey: getMediaKey,
         chunkSize: prepChunkSize,
         concurrency: settings.maxConcurrentBatchApiReq,
         state,
@@ -644,15 +727,23 @@ export class ActionExecutor {
 
       if (workItems.length === 0 || state.stopped || state.capExceeded || !isActive()) {
         if (!isActive()) state.stopped = true;
-        for (const item of workItems) {
-          if (!state.appliedKeys.has(item.mediaKey) && !state.failedKeys.has(item.mediaKey)) {
-            state.notProcessedKeys.add(item.mediaKey);
-          }
-        }
+        markNotProcessed(state, workItems, getMediaKey);
         await persistCheckpoint();
         return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
       }
     }
+
+    const ctx: ActionContext = {
+      actionId,
+      workItems,
+      params,
+      settings,
+      state,
+      isActive,
+      onChunkSucceeded: persistCheckpoint,
+      onProgress: (delta) => reportProgress(delta, `${actionId}`),
+      onLog,
+    };
 
     // Dispatch main action.
     switch (actionId) {
@@ -665,82 +756,29 @@ export class ActionExecutor {
       case 'lock':
       case 'unLock':
       case 'deleteGeoData':
-      case 'setGeoData': {
-        await this.executeSimpleBatchAction({
-          actionId,
-          workItems,
-          geoParams: params.geoParams,
-          settings,
-          state,
-          isActive,
-          onChunkSucceeded: persistCheckpoint,
-          onProgress: (delta) => reportProgress(delta, `${actionId}`),
-          onLog,
-        });
+      case 'setGeoData':
+        await this.executeSimpleBatchAction(ctx);
         break;
-      }
 
       case 'toExistingAlbum':
-      case 'toNewAlbum': {
-        await this.executeAlbumAddAction({
-          actionId,
-          workItems,
-          targetAlbum: params.targetAlbum,
-          newTargetAlbumName: params.newTargetAlbumName,
-          preserveAlbumOrder: Boolean(params.preserveAlbumOrder),
-          settings,
-          state,
-          isActive,
-          onChunkSucceeded: persistCheckpoint,
-          onProgress: (delta) => reportProgress(delta, `${actionId}`),
-          onLog,
-        });
+      case 'toNewAlbum':
+        await this.executeAlbumAddAction(ctx);
         break;
-      }
 
-      case 'removeFromAlbum': {
-        await this.executeRemoveFromAlbum({
-          workItems,
-          fallbackAlbum: params.targetAlbum,
-          settings,
-          state,
-          isActive,
-          onChunkSucceeded: persistCheckpoint,
-          onProgress: (delta) => reportProgress(delta, 'removeFromAlbum'),
-          onLog,
-        });
+      case 'removeFromAlbum':
+        await this.executeRemoveFromAlbum(ctx);
         break;
-      }
 
-      case 'copyDescFromOther': {
-        await this.executeCopyDescFromOther({
-          workItems,
-          settings,
-          state,
-          isActive,
-          onChunkSucceeded: persistCheckpoint,
-          onProgress: (delta) => reportProgress(delta, 'copyDescFromOther'),
-          onLog,
-        });
+      case 'copyDescFromOther':
+        await this.executeCopyDescFromOther(ctx);
         break;
-      }
 
-      case 'setDateFromFilename': {
-        await this.executeSetDateFromFilename({
-          workItems,
-          settings,
-          state,
-          isActive,
-          onChunkSucceeded: persistCheckpoint,
-          onProgress: (delta) => reportProgress(delta, 'setDateFromFilename'),
-          onLog,
-        });
+      case 'setDateFromFilename':
+        await this.executeSetDateFromFilename(ctx);
         break;
-      }
 
-      default: {
+      default:
         throw new Error(`Unsupported action: ${String(actionId)}`);
-      }
     }
 
     return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
@@ -757,17 +795,15 @@ export class ActionExecutor {
     onLog?: (level: LogLevel, message: string) => void
   ): JobSummary {
     const stamp = formatExportTimestamp();
-    if (actionId === 'exportJson') {
-      const content = buildMetadataJson(workingItems);
-      const fileName = `google-photos-metadata-${stamp}.json`;
-      triggerBrowserDownload(fileName, content, 'application/json;charset=utf-8');
-      onLog?.('success', `Exported ${workingItems.length} item(s) to ${fileName}.`);
-    } else {
-      const content = buildMetadataCsv(workingItems);
-      const fileName = `google-photos-metadata-${stamp}.csv`;
-      triggerBrowserDownload(fileName, content, 'text/csv;charset=utf-8');
-      onLog?.('success', `Exported ${workingItems.length} item(s) to ${fileName}.`);
-    }
+    const isJson = actionId === 'exportJson';
+    const content = isJson ? buildMetadataJson(workingItems) : buildMetadataCsv(workingItems);
+    const fileName = `google-photos-metadata-${stamp}.${isJson ? 'json' : 'csv'}`;
+    triggerBrowserDownload(
+      fileName,
+      content,
+      isJson ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8'
+    );
+    onLog?.('success', `Exported ${workingItems.length} item(s) to ${fileName}.`);
 
     const elapsedMs = Date.now() - startMs;
     onProgress?.({
@@ -793,21 +829,26 @@ export class ActionExecutor {
     };
   }
 
-  private async executeSimpleBatchAction(opts: {
-    actionId: ActionId;
-    workItems: MediaItem[];
-    geoParams?: GeoEditParams;
-    settings: EngineSettings;
-    state: ExecutionState;
-    isActive: () => boolean;
-    onChunkSucceeded: () => Promise<void>;
-    onProgress: (delta: number) => void;
-    onLog?: (level: LogLevel, message: string) => void;
-  }): Promise<void> {
-    const { actionId, workItems, geoParams, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = opts;
+  private async executeSimpleBatchAction(ctx: ActionContext): Promise<void> {
+    const {
+      actionId,
+      workItems,
+      params: { geoParams },
+      settings,
+      state,
+      isActive,
+      onChunkSucceeded,
+      onProgress,
+      onLog,
+    } = ctx;
 
     if (actionId === 'setGeoData' && !geoParams) {
       throw new Error('setGeoData requires geoParams.');
+    }
+
+    const handler = SIMPLE_BATCH_DISPATCH[actionId];
+    if (!handler) {
+      throw new Error(`Unexpected batch action: ${actionId}`);
     }
 
     const chunkSize =
@@ -817,56 +858,17 @@ export class ActionExecutor {
 
     await this.runConcurrentChunks({
       items: workItems,
-      getKey: (item) => item.mediaKey,
+      getKey: getMediaKey,
       chunkSize,
       concurrency: settings.maxConcurrentBatchApiReq,
       state,
       isActive,
       executeChunk: async (chunk) => {
-        const dedupKeys = chunk.map((item) => item.dedupKey);
-        switch (actionId) {
-          case 'toTrash':
-            await this.api.moveItemsToTrash(dedupKeys);
-            break;
-          case 'restoreTrash':
-            await this.api.restoreFromTrash(dedupKeys);
-            break;
-          case 'toArchive':
-            await this.api.setArchive(dedupKeys, true);
-            break;
-          case 'unArchive':
-            await this.api.setArchive(dedupKeys, false);
-            break;
-          case 'toFavorite':
-            await this.api.setFavorite(dedupKeys, true);
-            break;
-          case 'unFavorite':
-            await this.api.setFavorite(dedupKeys, false);
-            break;
-          case 'lock':
-            await this.api.moveToLockedFolder(dedupKeys);
-            break;
-          case 'unLock':
-            await this.api.removeFromLockedFolder(dedupKeys);
-            break;
-          case 'deleteGeoData':
-            await this.api.deleteItemGeoData(dedupKeys);
-            break;
-          case 'setGeoData': {
-            if (!geoParams) throw new Error('setGeoData requires geoParams.');
-            await this.api.setItemGeoData(
-              dedupKeys,
-              geoParams.center,
-              geoParams.visible1,
-              geoParams.visible2,
-              geoParams.scale,
-              geoParams.gMapsPlaceId
-            );
-            break;
-          }
-          default:
-            throw new Error(`Unexpected batch action: ${actionId}`);
-        }
+        await handler(
+          this.api,
+          chunk.map((item) => item.dedupKey),
+          geoParams
+        );
       },
       onChunkSucceeded,
       onProgress,
@@ -875,32 +877,19 @@ export class ActionExecutor {
     });
   }
 
-  private async executeAlbumAddAction(opts: {
-    actionId: 'toExistingAlbum' | 'toNewAlbum';
-    workItems: MediaItem[];
-    targetAlbum?: Album;
-    newTargetAlbumName?: string;
-    preserveAlbumOrder: boolean;
-    settings: EngineSettings;
-    state: ExecutionState;
-    isActive: () => boolean;
-    onChunkSucceeded: () => Promise<void>;
-    onProgress: (delta: number) => void;
-    onLog?: (level: LogLevel, message: string) => void;
-  }): Promise<void> {
+  private async executeAlbumAddAction(ctx: ActionContext): Promise<void> {
     const {
       actionId,
       workItems,
-      targetAlbum,
-      newTargetAlbumName,
-      preserveAlbumOrder,
+      params: { targetAlbum, newTargetAlbumName },
       settings,
       state,
       isActive,
       onChunkSucceeded,
       onProgress,
       onLog,
-    } = opts;
+    } = ctx;
+    const preserveAlbumOrder = Boolean(ctx.params.preserveAlbumOrder);
 
     if (actionId === 'toNewAlbum' && !isNonEmptyString(newTargetAlbumName)) {
       throw new Error('toNewAlbum requires a non-empty newTargetAlbumName.');
@@ -963,11 +952,7 @@ export class ActionExecutor {
       if (!isActive() || state.stopped || state.capExceeded) {
         if (!isActive()) state.stopped = true;
         for (let r = segIdx; r < segments.length; r++) {
-          for (const item of segments[r].items) {
-            if (!state.appliedKeys.has(item.mediaKey) && !state.failedKeys.has(item.mediaKey)) {
-              state.notProcessedKeys.add(item.mediaKey);
-            }
-          }
+          markNotProcessed(state, segments[r].items, getMediaKey);
         }
         break;
       }
@@ -981,11 +966,7 @@ export class ActionExecutor {
       if (!isActive()) {
         state.stopped = true;
         for (let r = segIdx; r < segments.length; r++) {
-          for (const item of segments[r].items) {
-            if (!state.appliedKeys.has(item.mediaKey) && !state.failedKeys.has(item.mediaKey)) {
-              state.notProcessedKeys.add(item.mediaKey);
-            }
-          }
+          markNotProcessed(state, segments[r].items, getMediaKey);
         }
         break;
       }
@@ -1082,26 +1063,17 @@ export class ActionExecutor {
     );
   }
 
-  private async executeRemoveFromAlbum(opts: {
-    workItems: MediaItem[];
-    fallbackAlbum?: Album;
-    settings: EngineSettings;
-    state: ExecutionState;
-    isActive: () => boolean;
-    onChunkSucceeded: () => Promise<void>;
-    onProgress: (delta: number) => void;
-    onLog?: (level: LogLevel, message: string) => void;
-  }): Promise<void> {
+  private async executeRemoveFromAlbum(ctx: ActionContext): Promise<void> {
     const {
       workItems,
-      fallbackAlbum,
+      params: { targetAlbum: fallbackAlbum },
       settings,
       state,
       isActive,
       onChunkSucceeded,
       onProgress,
       onLog,
-    } = opts;
+    } = ctx;
 
     interface AlbumGroup {
       albumMediaKey: string;
@@ -1144,11 +1116,7 @@ export class ActionExecutor {
       if (!isActive() || state.stopped || state.capExceeded) {
         if (!isActive()) state.stopped = true;
         for (let r = i; r < groupList.length; r++) {
-          for (const item of groupList[r].items) {
-            if (!state.appliedKeys.has(item.mediaKey) && !state.failedKeys.has(item.mediaKey)) {
-              state.notProcessedKeys.add(item.mediaKey);
-            }
-          }
+          markNotProcessed(state, groupList[r].items, getMediaKey);
         }
         break;
       }
@@ -1182,38 +1150,21 @@ export class ActionExecutor {
     }
   }
 
-  private async executeCopyDescFromOther(opts: {
-    workItems: MediaItem[];
-    settings: EngineSettings;
-    state: ExecutionState;
-    isActive: () => boolean;
-    onChunkSucceeded: () => Promise<void>;
-    onProgress: (delta: number) => void;
-    onLog?: (level: LogLevel, message: string) => void;
-  }): Promise<void> {
-    const {
-      workItems,
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-    } = opts;
+  private async executeCopyDescFromOther(ctx: ActionContext): Promise<void> {
+    const { workItems, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
 
     const batchSize = Math.max(1, Math.min(25, settings.multiplexBatchSize));
     const chunks = splitIntoChunks(workItems, batchSize);
     const concurrency = Math.max(1, settings.maxConcurrentBatchApiReq);
-    let nextIdx = 0;
 
     const processChunk = async (chunk: MediaItem[]): Promise<void> => {
       if (!isActive()) {
         state.stopped = true;
-        for (const item of chunk) state.notProcessedKeys.add(item.mediaKey);
+        markNotProcessed(state, chunk, getMediaKey);
         return;
       }
       if (state.capExceeded) {
-        for (const item of chunk) state.notProcessedKeys.add(item.mediaKey);
+        markNotProcessed(state, chunk, getMediaKey);
         return;
       }
 
@@ -1225,7 +1176,7 @@ export class ActionExecutor {
       } catch (error: unknown) {
         if (error instanceof TaskStoppedError || !isActive()) {
           state.stopped = true;
-          for (const item of chunk) state.notProcessedKeys.add(item.mediaKey);
+          markNotProcessed(state, chunk, getMediaKey);
           return;
         }
         onLog?.(
@@ -1242,7 +1193,7 @@ export class ActionExecutor {
 
       if (!isActive()) {
         state.stopped = true;
-        for (const item of chunk) state.notProcessedKeys.add(item.mediaKey);
+        markNotProcessed(state, chunk, getMediaKey);
         return;
       }
 
@@ -1262,11 +1213,8 @@ export class ActionExecutor {
         if (!entry || !entry.ok) {
           state.failedKeys.add(item.mediaKey);
           state.failedCheckpointKeys.add(item.mediaKey);
-          if (entry?.error && isBisectableRejection(entry.error)) {
-            state.rejectionsWithoutSuccess++;
-            if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
-              state.capExceeded = true;
-            }
+          if (isApiRejection(entry?.error)) {
+            recordRejection(state);
           }
           onProgress(1);
           continue;
@@ -1320,7 +1268,7 @@ export class ActionExecutor {
       } catch (error: unknown) {
         if (error instanceof TaskStoppedError || !isActive()) {
           state.stopped = true;
-          for (const entry of toUpdate) state.notProcessedKeys.add(entry.item.mediaKey);
+          markNotProcessed(state, toUpdate, (entry) => entry.item.mediaKey);
           return;
         }
         // Fall back to bisection runner for batch-level rejections.
@@ -1367,11 +1315,8 @@ export class ActionExecutor {
         } else {
           state.failedKeys.add(entry.item.mediaKey);
           state.failedCheckpointKeys.add(entry.item.mediaKey);
-          if (res.error && isBisectableRejection(res.error)) {
-            state.rejectionsWithoutSuccess++;
-            if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
-              state.capExceeded = true;
-            }
+          if (isApiRejection(res.error)) {
+            recordRejection(state);
           }
           onLog?.(
             'warn',
@@ -1386,51 +1331,11 @@ export class ActionExecutor {
       }
     };
 
-    const workerCount = Math.min(concurrency, chunks.length);
-    const worker = async (): Promise<void> => {
-      while (nextIdx < chunks.length) {
-        if (!isActive()) {
-          state.stopped = true;
-          break;
-        }
-        if (state.stopped || state.capExceeded) {
-          break;
-        }
-        const idx = nextIdx++;
-        await processChunk(chunks[idx]);
-      }
-    };
-
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-    while (nextIdx < chunks.length) {
-      const remaining = chunks[nextIdx++];
-      for (const item of remaining) {
-        if (!state.appliedKeys.has(item.mediaKey) && !state.failedKeys.has(item.mediaKey)) {
-          state.notProcessedKeys.add(item.mediaKey);
-        }
-      }
-    }
+    await runChunkPool(chunks, concurrency, state, isActive, getMediaKey, processChunk);
   }
 
-  private async executeSetDateFromFilename(opts: {
-    workItems: MediaItem[];
-    settings: EngineSettings;
-    state: ExecutionState;
-    isActive: () => boolean;
-    onChunkSucceeded: () => Promise<void>;
-    onProgress: (delta: number) => void;
-    onLog?: (level: LogLevel, message: string) => void;
-  }): Promise<void> {
-    const {
-      workItems,
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-    } = opts;
+  private async executeSetDateFromFilename(ctx: ActionContext): Promise<void> {
+    const { workItems, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
 
     // Step 1: Enrich items missing fileName in batches of settings.infoSize.
     const missingNameItems = workItems.filter((item) => !isNonEmptyString(item.fileName));
@@ -1443,9 +1348,7 @@ export class ActionExecutor {
       for (const infoChunk of infoChunks) {
         if (!isActive()) {
           state.stopped = true;
-          for (const item of workItems) {
-            state.notProcessedKeys.add(item.mediaKey);
-          }
+          markNotProcessed(state, workItems, getMediaKey);
           return;
         }
 
@@ -1469,9 +1372,7 @@ export class ActionExecutor {
 
     if (!isActive()) {
       state.stopped = true;
-      for (const item of workItems) {
-        state.notProcessedKeys.add(item.mediaKey);
-      }
+      markNotProcessed(state, workItems, getMediaKey);
       return;
     }
 
@@ -1571,26 +1472,17 @@ export class ActionExecutor {
 
     if (items.length === 0) return;
 
-    const markNotProcessed = (chunk: T[]): void => {
-      for (const item of chunk) {
-        const key = getKey(item);
-        if (!state.appliedKeys.has(key) && !state.failedKeys.has(key)) {
-          state.notProcessedKeys.add(key);
-        }
-      }
-    };
-
     const processChunk = async (chunk: T[]): Promise<void> => {
       if (chunk.length === 0) return;
 
       if (!isActive()) {
         state.stopped = true;
-        markNotProcessed(chunk);
+        markNotProcessed(state, chunk, getKey);
         return;
       }
 
       if (state.stopped || state.capExceeded) {
-        markNotProcessed(chunk);
+        markNotProcessed(state, chunk, getKey);
         return;
       }
 
@@ -1616,13 +1508,11 @@ export class ActionExecutor {
       } catch (error: unknown) {
         if (error instanceof TaskStoppedError || !isActive()) {
           state.stopped = true;
-          markNotProcessed(chunk);
+          markNotProcessed(state, chunk, getKey);
           return;
         }
 
-        if (isBisectableRejection(error)) {
-          state.rejectionsWithoutSuccess++;
-
+        if (isApiRejection(error)) {
           if (chunk.length === 1) {
             const key = getKey(chunk[0]);
             state.failedKeys.add(key);
@@ -1633,28 +1523,22 @@ export class ActionExecutor {
               'warn',
               `${label}: isolated bad item ${key}: ${errorMessage(error)}`
             );
-
-            if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
-              if (!state.capExceeded) {
-                state.capExceeded = true;
-                onLog?.(
-                  'error',
-                  `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; aborting remaining work.`
-                );
-              }
-            }
+            recordRejection(
+              state,
+              onLog,
+              `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; aborting remaining work.`
+            );
             return;
           }
 
-          if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
-            if (!state.capExceeded) {
-              state.capExceeded = true;
-              onLog?.(
-                'error',
-                `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; stopping bisection.`
-              );
-            }
-            markNotProcessed(chunk);
+          if (
+            recordRejection(
+              state,
+              onLog,
+              `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; stopping bisection.`
+            )
+          ) {
+            markNotProcessed(state, chunk, getKey);
             return;
           }
 
@@ -1669,11 +1553,11 @@ export class ActionExecutor {
           await processChunk(left);
           if (!isActive()) {
             state.stopped = true;
-            markNotProcessed(right);
+            markNotProcessed(state, right, getKey);
             return;
           }
           if (state.stopped || state.capExceeded) {
-            markNotProcessed(right);
+            markNotProcessed(state, right, getKey);
             return;
           }
           await processChunk(right);
@@ -1696,29 +1580,7 @@ export class ActionExecutor {
     };
 
     const chunks = splitIntoChunks(items, chunkSize);
-    let nextIdx = 0;
-    const workerCount = Math.min(Math.max(1, concurrency), chunks.length);
-
-    const worker = async (): Promise<void> => {
-      while (nextIdx < chunks.length) {
-        if (!isActive()) {
-          state.stopped = true;
-          break;
-        }
-        if (state.stopped || state.capExceeded) {
-          break;
-        }
-        const idx = nextIdx++;
-        await processChunk(chunks[idx]);
-      }
-    };
-
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-    // Mark any chunks that were never started as notProcessed.
-    while (nextIdx < chunks.length) {
-      markNotProcessed(chunks[nextIdx++]);
-    }
+    await runChunkPool(chunks, concurrency, state, isActive, getKey, processChunk);
   }
 
   private buildSummary(

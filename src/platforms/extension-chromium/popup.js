@@ -1,9 +1,10 @@
-/* global chrome, document, window, CustomEvent, URL */
+/* global browser, chrome, document, window, CustomEvent, URL */
 
+const extApi = typeof browser !== 'undefined' ? browser : chrome;
 const PHOTOS_ORIGIN = 'https://photos.google.com';
 
 async function getActiveTab() {
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tabs = await extApi.tabs.query({ active: true, currentWindow: true });
   return tabs[0] ?? null;
 }
 
@@ -17,13 +18,17 @@ function isPhotosTab(tab) {
 }
 
 async function toggleToolboxInTab(tabId) {
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    world: 'MAIN',
-    func: () => {
-      window.dispatchEvent(new CustomEvent('gptb:toggle'));
-    },
-  });
+  if (extApi.scripting?.executeScript) {
+    await extApi.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: () => {
+        window.dispatchEvent(new CustomEvent('gptb:toggle'));
+      },
+    });
+    return;
+  }
+  await extApi.tabs.sendMessage(tabId, { type: 'gptb:toggle' });
 }
 
 async function initPopup() {
@@ -45,7 +50,9 @@ async function initPopup() {
         await toggleToolboxInTab(tab.id);
         window.close();
       } catch (err) {
-        statusText.textContent = `Could not toggle: ${err instanceof Error ? err.message : String(err)}`;
+        statusText.textContent = extApi.scripting?.executeScript
+          ? `Could not toggle: ${err instanceof Error ? err.message : String(err)}`
+          : 'Reload Google Photos tab once to activate Toolbox.';
         primaryBtn.disabled = false;
       }
     });
@@ -53,7 +60,7 @@ async function initPopup() {
     statusText.textContent = 'Not currently on Google Photos';
     primaryBtn.textContent = 'Open Google Photos';
     primaryBtn.addEventListener('click', async () => {
-      await chrome.tabs.create({ url: `${PHOTOS_ORIGIN}/` });
+      await extApi.tabs.create({ url: `${PHOTOS_ORIGIN}/` });
       window.close();
     });
   }

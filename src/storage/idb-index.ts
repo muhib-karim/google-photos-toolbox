@@ -17,6 +17,8 @@ const ALL_STORES = [
   STORE_META,
 ] as const;
 
+type StoreName = (typeof ALL_STORES)[number];
+
 const ACCOUNT_INDEX = 'by_account';
 
 interface MediaRecord {
@@ -101,6 +103,7 @@ export class LibraryIndexStore {
   private activeBackend: 'indexeddb' | 'memory' = 'memory';
   private initialized = false;
   private initPromise: Promise<void> | null = null;
+  private idbMediaCache: MediaItem[] | null = null;
 
   // In-memory fallback stores (keyed by `${account}::${key}`)
   private readonly memMedia = new Map<string, MediaItem>();
@@ -123,8 +126,35 @@ export class LibraryIndexStore {
     return `${this.account}::${key}`;
   }
 
-  private isOwnPk(pk: string): boolean {
-    return pk.startsWith(`${this.account}::`);
+  private get useIdb(): boolean {
+    return this.db !== null && this.activeBackend === 'indexeddb';
+  }
+
+  private async idbWrite(
+    storeName: StoreName,
+    fn: (store: IDBObjectStore) => void | Promise<void>
+  ): Promise<void> {
+    const tx = this.db!.transaction(storeName, 'readwrite');
+    const done = txDone(tx);
+    try {
+      await fn(tx.objectStore(storeName));
+    } catch (err) {
+      done.catch(() => undefined);
+      throw err;
+    }
+    await done;
+  }
+
+  private idbGetAllByAccount<R>(storeName: StoreName): Promise<R[]> {
+    const tx = this.db!.transaction(storeName, 'readonly');
+    return idbRequestToPromise(
+      tx.objectStore(storeName).index(ACCOUNT_INDEX).getAll(IDBKeyRange.only(this.account))
+    ) as Promise<R[]>;
+  }
+
+  private idbGet<R>(storeName: StoreName, key: string): Promise<R | undefined> {
+    const tx = this.db!.transaction(storeName, 'readonly');
+    return idbRequestToPromise(tx.objectStore(storeName).get(this.pk(key))) as Promise<R | undefined>;
   }
 
   async init(): Promise<void> {
@@ -246,70 +276,46 @@ export class LibraryIndexStore {
   async putMediaBatch(items: MediaItem[]): Promise<void> {
     if (items.length === 0) return;
     await this.ensureInit();
+    this.idbMediaCache = null;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_MEDIA, 'readwrite');
-      const store = tx.objectStore(STORE_MEDIA);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const record: MediaRecord = {
-          pk: this.pk(item.mediaKey),
-          account: this.account,
-          item,
-        };
-        store.put(record);
-      }
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_MEDIA, (store) => {
+        for (const item of items) {
+          store.put({ pk: this.pk(item.mediaKey), account: this.account, item } satisfies MediaRecord);
+        }
+      });
     }
 
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      this.memMedia.set(this.pk(item.mediaKey), cloneValue(item));
+    for (const item of items) {
+      this.memMedia.set(this.pk(item.mediaKey), { ...item });
     }
   }
 
   async getAllMedia(): Promise<MediaItem[]> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_MEDIA, 'readonly');
-      const index = tx.objectStore(STORE_MEDIA).index(ACCOUNT_INDEX);
-      const records = (await idbRequestToPromise(
-        index.getAll(IDBKeyRange.only(this.account))
-      )) as MediaRecord[];
-      const result: MediaItem[] = new Array(records.length);
-      for (let i = 0; i < records.length; i++) {
-        result[i] = records[i].item;
+    if (this.useIdb) {
+      if (this.idbMediaCache === null) {
+        const records = await this.idbGetAllByAccount<MediaRecord>(STORE_MEDIA);
+        this.idbMediaCache = records.map((r) => r.item);
       }
-      return result;
+      return [...this.idbMediaCache];
     }
-
-    const result: MediaItem[] = [];
-    for (const [key, item] of this.memMedia) {
-      if (this.isOwnPk(key)) {
-        result.push(cloneValue(item));
-      }
-    }
-    return result;
+    return [...this.memMedia.values()];
   }
 
   async deleteMediaKeys(mediaKeys: string[]): Promise<void> {
     if (mediaKeys.length === 0) return;
     await this.ensureInit();
+    this.idbMediaCache = null;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_MEDIA, 'readwrite');
-      const store = tx.objectStore(STORE_MEDIA);
-      for (let i = 0; i < mediaKeys.length; i++) {
-        store.delete(this.pk(mediaKeys[i]));
-      }
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_MEDIA, (store) => {
+        for (const key of mediaKeys) store.delete(this.pk(key));
+      });
     }
 
-    for (let i = 0; i < mediaKeys.length; i++) {
-      this.memMedia.delete(this.pk(mediaKeys[i]));
+    for (const key of mediaKeys) {
+      this.memMedia.delete(this.pk(key));
     }
   }
 
@@ -317,69 +323,33 @@ export class LibraryIndexStore {
     await this.ensureInit();
     const replace = options?.replace === true;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_ALBUMS, 'readwrite');
-      const store = tx.objectStore(STORE_ALBUMS);
-
-      if (replace) {
-        const index = store.index(ACCOUNT_INDEX);
-        const existingKeys = await idbRequestToPromise(
-          index.getAllKeys(IDBKeyRange.only(this.account))
-        );
-        for (let i = 0; i < existingKeys.length; i++) {
-          store.delete(existingKeys[i]);
+    if (this.useIdb) {
+      return this.idbWrite(STORE_ALBUMS, async (store) => {
+        if (replace) {
+          const existingKeys = await idbRequestToPromise(
+            store.index(ACCOUNT_INDEX).getAllKeys(IDBKeyRange.only(this.account))
+          );
+          for (const key of existingKeys) store.delete(key);
         }
-      }
-
-      for (let i = 0; i < albums.length; i++) {
-        const album = albums[i];
-        const record: AlbumRecord = {
-          pk: this.pk(album.mediaKey),
-          account: this.account,
-          album,
-        };
-        store.put(record);
-      }
-      await txDone(tx);
-      return;
+        for (const album of albums) {
+          store.put({ pk: this.pk(album.mediaKey), account: this.account, album } satisfies AlbumRecord);
+        }
+      });
     }
 
-    if (replace) {
-      for (const key of this.memAlbums.keys()) {
-        if (this.isOwnPk(key)) {
-          this.memAlbums.delete(key);
-        }
-      }
-    }
-    for (let i = 0; i < albums.length; i++) {
-      const album = albums[i];
+    if (replace) this.memAlbums.clear();
+    for (const album of albums) {
       this.memAlbums.set(this.pk(album.mediaKey), cloneValue(album));
     }
   }
 
   async getAlbums(): Promise<Album[]> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_ALBUMS, 'readonly');
-      const index = tx.objectStore(STORE_ALBUMS).index(ACCOUNT_INDEX);
-      const records = (await idbRequestToPromise(
-        index.getAll(IDBKeyRange.only(this.account))
-      )) as AlbumRecord[];
-      const result: Album[] = new Array(records.length);
-      for (let i = 0; i < records.length; i++) {
-        result[i] = records[i].album;
-      }
-      return result;
+    if (this.useIdb) {
+      const records = await this.idbGetAllByAccount<AlbumRecord>(STORE_ALBUMS);
+      return records.map((r) => r.album);
     }
-
-    const result: Album[] = [];
-    for (const [key, album] of this.memAlbums) {
-      if (this.isOwnPk(key)) {
-        result.push(cloneValue(album));
-      }
-    }
-    return result;
+    return [...this.memAlbums.values()].map(cloneValue);
   }
 
   async getHashBatch(dedupKeys: string[]): Promise<Map<string, string>> {
@@ -388,25 +358,17 @@ export class LibraryIndexStore {
     await this.ensureInit();
 
     const uniqueKeys = new Set<string>();
-    for (let i = 0; i < dedupKeys.length; i++) {
-      const key = dedupKeys[i];
+    for (const key of dedupKeys) {
       if (key) uniqueKeys.add(key);
     }
     if (uniqueKeys.size === 0) return result;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_HASHES, 'readonly');
-      const store = tx.objectStore(STORE_HASHES);
-
+    if (this.useIdb) {
       // For very large lookups, a single account-indexed scan avoids creating
       // tens of thousands of individual IDBRequest wrappers.
       if (uniqueKeys.size > 1000) {
-        const index = store.index(ACCOUNT_INDEX);
-        const records = (await idbRequestToPromise(
-          index.getAll(IDBKeyRange.only(this.account))
-        )) as HashRecord[];
-        for (let i = 0; i < records.length; i++) {
-          const rec = records[i];
+        const records = await this.idbGetAllByAccount<HashRecord>(STORE_HASHES);
+        for (const rec of records) {
           if (uniqueKeys.has(rec.dedupKey)) {
             result.set(rec.dedupKey, rec.hashHex);
           }
@@ -414,18 +376,18 @@ export class LibraryIndexStore {
         return result;
       }
 
-      const promises: Array<Promise<void>> = [];
-      for (const dedupKey of uniqueKeys) {
-        const req = store.get(this.pk(dedupKey)) as IDBRequest<HashRecord | undefined>;
-        promises.push(
-          idbRequestToPromise(req).then((rec) => {
-            if (rec && typeof rec.hashHex === 'string') {
-              result.set(dedupKey, rec.hashHex);
-            }
-          })
-        );
-      }
-      await Promise.all(promises);
+      const tx = this.db!.transaction(STORE_HASHES, 'readonly');
+      const store = tx.objectStore(STORE_HASHES);
+      await Promise.all(
+        [...uniqueKeys].map(async (dedupKey) => {
+          const rec = (await idbRequestToPromise(store.get(this.pk(dedupKey)))) as
+            | HashRecord
+            | undefined;
+          if (rec && typeof rec.hashHex === 'string') {
+            result.set(dedupKey, rec.hashHex);
+          }
+        })
+      );
       return result;
     }
 
@@ -442,26 +404,21 @@ export class LibraryIndexStore {
     if (entries.length === 0) return;
     await this.ensureInit();
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_HASHES, 'readwrite');
-      const store = tx.objectStore(STORE_HASHES);
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        if (!entry.dedupKey) continue;
-        const record: HashRecord = {
-          pk: this.pk(entry.dedupKey),
-          account: this.account,
-          dedupKey: entry.dedupKey,
-          hashHex: entry.hashHex,
-        };
-        store.put(record);
-      }
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_HASHES, (store) => {
+        for (const entry of entries) {
+          if (!entry.dedupKey) continue;
+          store.put({
+            pk: this.pk(entry.dedupKey),
+            account: this.account,
+            dedupKey: entry.dedupKey,
+            hashHex: entry.hashHex,
+          } satisfies HashRecord);
+        }
+      });
     }
 
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
+    for (const entry of entries) {
       if (!entry.dedupKey) continue;
       this.memHashes.set(this.pk(entry.dedupKey), entry.hashHex);
     }
@@ -469,108 +426,60 @@ export class LibraryIndexStore {
 
   async saveCheckpoint(cp: JobCheckpoint): Promise<void> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_CHECKPOINTS, 'readwrite');
-      const record: CheckpointRecord = {
-        pk: this.pk(cp.id),
-        account: this.account,
-        checkpoint: cp,
-      };
-      tx.objectStore(STORE_CHECKPOINTS).put(record);
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_CHECKPOINTS, (store) => {
+        store.put({ pk: this.pk(cp.id), account: this.account, checkpoint: cp } satisfies CheckpointRecord);
+      });
     }
-
     this.memCheckpoints.set(this.pk(cp.id), cloneValue(cp));
   }
 
   async getCheckpoint(id: string): Promise<JobCheckpoint | null> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_CHECKPOINTS, 'readonly');
-      const rec = (await idbRequestToPromise(
-        tx.objectStore(STORE_CHECKPOINTS).get(this.pk(id))
-      )) as CheckpointRecord | undefined;
+    if (this.useIdb) {
+      const rec = await this.idbGet<CheckpointRecord>(STORE_CHECKPOINTS, id);
       return rec ? rec.checkpoint : null;
     }
-
     const cp = this.memCheckpoints.get(this.pk(id));
     return cp ? cloneValue(cp) : null;
   }
 
   async listCheckpoints(): Promise<JobCheckpoint[]> {
     await this.ensureInit();
-
-    let checkpoints: JobCheckpoint[];
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_CHECKPOINTS, 'readonly');
-      const index = tx.objectStore(STORE_CHECKPOINTS).index(ACCOUNT_INDEX);
-      const records = (await idbRequestToPromise(
-        index.getAll(IDBKeyRange.only(this.account))
-      )) as CheckpointRecord[];
-      checkpoints = records.map((r) => r.checkpoint);
-    } else {
-      checkpoints = [];
-      for (const [key, cp] of this.memCheckpoints) {
-        if (this.isOwnPk(key)) {
-          checkpoints.push(cloneValue(cp));
-        }
-      }
-    }
-
+    const checkpoints = this.useIdb
+      ? (await this.idbGetAllByAccount<CheckpointRecord>(STORE_CHECKPOINTS)).map((r) => r.checkpoint)
+      : [...this.memCheckpoints.values()].map(cloneValue);
     checkpoints.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     return checkpoints;
   }
 
   async deleteCheckpoint(id: string): Promise<void> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_CHECKPOINTS, 'readwrite');
-      tx.objectStore(STORE_CHECKPOINTS).delete(this.pk(id));
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_CHECKPOINTS, (store) => {
+        store.delete(this.pk(id));
+      });
     }
-
     this.memCheckpoints.delete(this.pk(id));
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_META, 'readwrite');
-      const record: MetaRecord = {
-        pk: this.pk(key),
-        account: this.account,
-        key,
-        value,
-      };
-      tx.objectStore(STORE_META).put(record);
-      await txDone(tx);
-      return;
+    if (this.useIdb) {
+      return this.idbWrite(STORE_META, (store) => {
+        store.put({ pk: this.pk(key), account: this.account, key, value } satisfies MetaRecord);
+      });
     }
-
     this.memMeta.set(this.pk(key), cloneValue(value));
   }
 
   async getMeta<T>(key: string): Promise<T | null> {
     await this.ensureInit();
-
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(STORE_META, 'readonly');
-      const rec = (await idbRequestToPromise(
-        tx.objectStore(STORE_META).get(this.pk(key))
-      )) as MetaRecord | undefined;
-      if (!rec || rec.value === undefined) return null;
-      return rec.value as T;
+    if (this.useIdb) {
+      const rec = await this.idbGet<MetaRecord>(STORE_META, key);
+      return rec === undefined || rec.value === undefined ? null : (rec.value as T);
     }
-
-    const fullKey = this.pk(key);
-    if (!this.memMeta.has(fullKey)) return null;
-    const val = this.memMeta.get(fullKey);
+    const val = this.memMeta.get(this.pk(key));
     return val === undefined ? null : (cloneValue(val) as T);
   }
 
@@ -583,8 +492,8 @@ export class LibraryIndexStore {
     let lastFullSyncAt: number | null = null;
     let lastDeltaSyncAt: number | null = null;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction(
+    if (this.useIdb) {
+      const tx = this.db!.transaction(
         [STORE_MEDIA, STORE_ALBUMS, STORE_HASHES, STORE_META],
         'readonly'
       );
@@ -607,27 +516,16 @@ export class LibraryIndexStore {
         ) as Promise<MetaRecord | undefined>,
       ]);
 
-      mediaItems = new Array(mediaRecords.length);
-      for (let i = 0; i < mediaRecords.length; i++) {
-        mediaItems[i] = mediaRecords[i].item;
-      }
+      mediaItems = mediaRecords.map((r) => r.item);
+      this.idbMediaCache = mediaItems;
       albumCount = albumsCnt;
       hashCount = hashesCnt;
       lastFullSyncAt = typeof fullSyncRec?.value === 'number' ? fullSyncRec.value : null;
       lastDeltaSyncAt = typeof deltaSyncRec?.value === 'number' ? deltaSyncRec.value : null;
     } else {
-      mediaItems = [];
-      for (const [key, item] of this.memMedia) {
-        if (this.isOwnPk(key)) mediaItems.push(item);
-      }
-      albumCount = 0;
-      for (const key of this.memAlbums.keys()) {
-        if (this.isOwnPk(key)) albumCount++;
-      }
-      hashCount = 0;
-      for (const key of this.memHashes.keys()) {
-        if (this.isOwnPk(key)) hashCount++;
-      }
+      mediaItems = [...this.memMedia.values()];
+      albumCount = this.memAlbums.size;
+      hashCount = this.memHashes.size;
       const fullVal = this.memMeta.get(this.pk('lastFullSyncAt'));
       const deltaVal = this.memMeta.get(this.pk('lastDeltaSyncAt'));
       lastFullSyncAt = typeof fullVal === 'number' ? fullVal : null;
@@ -638,8 +536,7 @@ export class LibraryIndexStore {
     let newestTimestamp: number | null = null;
     let oldestTimestamp: number | null = null;
 
-    for (let i = 0; i < mediaItems.length; i++) {
-      const item = mediaItems[i];
+    for (const item of mediaItems) {
       if (typeof item.enrichedAt === 'number' && item.enrichedAt > 0) {
         enrichedCount++;
       }
@@ -669,18 +566,17 @@ export class LibraryIndexStore {
 
   async clearAccount(): Promise<void> {
     await this.ensureInit();
+    this.idbMediaCache = null;
 
-    if (this.db && this.activeBackend === 'indexeddb') {
-      const tx = this.db.transaction([...ALL_STORES], 'readwrite');
+    if (this.useIdb) {
+      const tx = this.db!.transaction([...ALL_STORES], 'readwrite');
       const accountRange = IDBKeyRange.only(this.account);
 
       await Promise.all(
         ALL_STORES.map(async (storeName) => {
           const store = tx.objectStore(storeName);
           const keys = await idbRequestToPromise(store.index(ACCOUNT_INDEX).getAllKeys(accountRange));
-          for (let i = 0; i < keys.length; i++) {
-            store.delete(keys[i]);
-          }
+          for (const key of keys) store.delete(key);
         })
       );
 
@@ -688,21 +584,11 @@ export class LibraryIndexStore {
       return;
     }
 
-    for (const key of this.memMedia.keys()) {
-      if (this.isOwnPk(key)) this.memMedia.delete(key);
-    }
-    for (const key of this.memAlbums.keys()) {
-      if (this.isOwnPk(key)) this.memAlbums.delete(key);
-    }
-    for (const key of this.memHashes.keys()) {
-      if (this.isOwnPk(key)) this.memHashes.delete(key);
-    }
-    for (const key of this.memCheckpoints.keys()) {
-      if (this.isOwnPk(key)) this.memCheckpoints.delete(key);
-    }
-    for (const key of this.memMeta.keys()) {
-      if (this.isOwnPk(key)) this.memMeta.delete(key);
-    }
+    this.memMedia.clear();
+    this.memAlbums.clear();
+    this.memHashes.clear();
+    this.memCheckpoints.clear();
+    this.memMeta.clear();
   }
 
   close(): void {
@@ -716,5 +602,6 @@ export class LibraryIndexStore {
     }
     this.initialized = false;
     this.initPromise = null;
+    this.idbMediaCache = null;
   }
 }

@@ -1,8 +1,4 @@
-import {
-  ApiRequestError,
-  TaskStoppedError,
-  isApiRejection,
-} from '../api/batchexecute';
+import { TaskStoppedError, isApiRejection } from '../api/batchexecute';
 import type { PhotosApiClient } from '../api/client';
 import type { LibraryIndexStore } from '../storage/idb-index';
 import type {
@@ -17,6 +13,7 @@ import type {
 import {
   MAX_REJECTIONS_WITHOUT_SUCCESS,
   acquireWakeLock,
+  errorMessage,
   releaseWakeLock,
 } from './executor';
 
@@ -54,25 +51,6 @@ export interface DateRestorerDeps {
   account?: string;
   onProgress?: (event: ProgressEvent) => void;
   onLog?: (level: LogLevel, message: string) => void;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
-function isBisectableRejection(error: unknown): boolean {
-  if (!isApiRejection(error)) return false;
-  if (error instanceof ApiRequestError && error.retryable) return false;
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'retryable' in error &&
-    (error as { retryable?: unknown }).retryable === true
-  ) {
-    return false;
-  }
-  return true;
 }
 
 function sleepInterruptible(ms: number, isActive: () => boolean): Promise<void> {
@@ -394,7 +372,7 @@ export class DateRestorerEngine {
           return;
         }
 
-        if (isBisectableRejection(error)) {
+        if (isApiRejection(error)) {
           rejectionsWithoutSuccess++;
 
           if (rows.length === 1) {
@@ -522,29 +500,6 @@ export class DateRestorerEngine {
       elapsedMs,
       cursorIndex,
     };
-  }
-
-  /**
-   * Convenience alias compatible with UI panel callers (`canaryOnly` runs `testOneItem`).
-   */
-  async restore(
-    payload: DateRestorePayload,
-    options: DateRestoreRunOptions & { canaryOnly?: boolean } = {}
-  ): Promise<DateRestoreResult> {
-    if (options.canaryOnly) {
-      const startMs = Date.now();
-      await this.testOneItem(payload, Boolean(options.flipTimezone));
-      return {
-        total: payload.items.length,
-        applied: 1,
-        failed: 0,
-        skipped: 0,
-        stopped: false,
-        elapsedMs: Date.now() - startMs,
-        cursorIndex: 1,
-      };
-    }
-    return this.runRestore(payload, options);
   }
 
   /**

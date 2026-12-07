@@ -2,7 +2,6 @@ import { PhotosApiClient } from '../api/client';
 import { ToolboxCore } from '../engine/core';
 import { filterMediaSinglePass } from '../engine/filters';
 import {
-  clusterByMultiIndexHashing,
   maxSimilarDistance,
   popcount32,
   wordsToHex,
@@ -325,20 +324,15 @@ async function initDemo(): Promise<void> {
   };
   api.getSharedLinks = async () => ({ items: [{ mediaKey: 'SL_1', linkId: 'ALB_DEMO_15', itemCount: 120 }] });
   api.createAlbum = async (name) => `ALB_NEW_${name.replace(/\W+/g, '_')}`;
-  api.addItemsToAlbum = async () => ({ ok: true });
-  api.addItemsToSharedAlbum = async () => ({ ok: true });
-  api.removeItemsFromAlbum = async () => ({ ok: true });
-  api.removeItemsFromSharedAlbum = async () => ({ ok: true });
-  api.setAlbumItemOrder = async () => ({ ok: true });
-  api.moveItemsToTrash = async () => ({ ok: true });
-  api.restoreFromTrash = async () => ({ ok: true });
-  api.setArchive = async () => ({ ok: true });
-  api.setFavorite = async () => ({ ok: true });
-  api.moveToLockedFolder = async () => ({ ok: true });
-  api.removeFromLockedFolder = async () => ({ ok: true });
-  api.setItemsTimestamp = async () => ({ ok: true });
-  api.setItemGeoData = async () => ({ ok: true });
-  api.deleteItemGeoData = async () => ({ ok: true });
+  const okStub = async () => ({ ok: true });
+  const stubMethods = [
+    'addItemsToAlbum', 'addItemsToSharedAlbum', 'removeItemsFromAlbum', 'removeItemsFromSharedAlbum',
+    'setAlbumItemOrder', 'moveItemsToTrash', 'restoreFromTrash', 'setArchive', 'setFavorite',
+    'moveToLockedFolder', 'removeFromLockedFolder', 'setItemsTimestamp', 'setItemGeoData', 'deleteItemGeoData',
+  ] as const satisfies ReadonlyArray<keyof PhotosApiClient>;
+  for (const method of stubMethods) {
+    (api as unknown as Record<string, () => Promise<{ ok: boolean }>>)[method] = okStub;
+  }
   api.getBatchMediaInfo = async (keys) => {
     const byKey = new Map(items.map((it) => [it.mediaKey, it]));
     return keys.map((k) => {
@@ -376,18 +370,22 @@ async function initDemo(): Promise<void> {
       if (!mobileStyleEl) {
         mobileStyleEl = document.createElement('style');
         mobileStyleEl.textContent = `
-          .gptb-panel {
+          .gptb-backdrop { align-items: flex-end !important; padding: 0 !important; }
+          .gptb-drawer {
             width: 390px !important;
             max-width: 96vw !important;
-            height: 82vh !important;
+            height: 86vh !important;
             border-radius: 22px 22px 0 0 !important;
-            position: fixed !important;
-            bottom: 0 !important;
-            top: auto !important;
-            left: 50% !important;
-            transform: translateX(-50%) !important;
           }
-          .gptb-body-grid { grid-template-columns: 1fr !important; }
+          .gptb-body { flex-direction: column !important; }
+          .gptb-sidebar {
+            width: 100% !important;
+            flex-direction: row !important;
+            overflow-x: auto !important;
+            border-right: none !important;
+            border-bottom: 1px solid var(--gptb-border) !important;
+            padding: 8px !important;
+          }
         `;
       }
       if (!mobileStyleEl.parentNode) shadow.appendChild(mobileStyleEl);
@@ -423,7 +421,6 @@ async function initDemo(): Promise<void> {
 
     // 2. MIH vs Brute-force 64-bit dHash clustering on 4,000 hashes
     const simCount = 4_000;
-    const simItems = items.slice(0, simCount);
     const packed = new Uint32Array(simCount * 2);
     const rngSim = makeRng(9911);
     for (let i = 0; i < simCount; i++) {
@@ -504,8 +501,6 @@ async function initDemo(): Promise<void> {
     let mihClusters = 0;
     for (let g = 0; g < counts.length; g++) if (counts[g] > 1) mihClusters++;
     const mihMs = performance.now() - tm0;
-    void simItems;
-    void clusterByMultiIndexHashing;
 
     // 3. RingLog vs naive DOM append (10,000 log lines)
     const logCount = 10_000;

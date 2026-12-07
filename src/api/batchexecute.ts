@@ -72,22 +72,6 @@ function isTimeoutOrAbortError(error: unknown): boolean {
   return false;
 }
 
-function createTimeoutSignal(timeoutMs: number): { signal: AbortSignal; cleanup: () => void } {
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    return { signal: AbortSignal.timeout(timeoutMs), cleanup: () => undefined };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    const err = new Error(`Request timed out after ${timeoutMs / 1000}s`);
-    err.name = 'TimeoutError';
-    controller.abort(err);
-  }, timeoutMs);
-  return {
-    signal: controller.signal,
-    cleanup: () => clearTimeout(timer),
-  };
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -187,9 +171,51 @@ export class BatchExecuteTransport {
     this.aimd = options.aimd ?? new AimdController();
   }
 
+  private assertActive(label: string, isRetry: boolean): void {
+    if (!this.isTaskActive()) {
+      throw new TaskStoppedError(
+        `${label} was not ${isRetry ? 'retried' : 'sent'} because the task was stopped`
+      );
+    }
+  }
+
+  private decodeEnvelope<T>(envelope: unknown[], rpcid: string): T {
+    const rawPayload = envelope[2];
+    if (rawPayload === null || rawPayload === undefined || rawPayload === '') {
+      const code = extractEnvelopeErrorCode(envelope);
+      if (code !== undefined) {
+        throw new ApiRequestError(`Google API error ${code} for ${rpcid}`, {
+          rpcid,
+          code,
+          retryable: false,
+        });
+      }
+      throw new MissingPayloadError();
+    }
+    return JSON.parse(String(rawPayload)) as T;
+  }
+
+  private recordTransportError(error: unknown): Error {
+    const err = error instanceof Error ? error : new Error(String(error));
+    if (error instanceof HttpStatusError && error.status === 429) {
+      this.aimd.onThrottle();
+    } else if (!(error instanceof MissingPayloadError)) {
+      this.aimd.onError();
+    }
+    return err;
+  }
+
+  private async backoffIfNeeded(label: string, attempt: number): Promise<void> {
+    if (attempt >= this.maxRetries) return;
+    this.assertActive(label, true);
+    const delay = this.aimd.backoffDelayMs(attempt, this.retryBaseDelayMs);
+    if (delay > 0) {
+      await sleep(delay);
+    }
+  }
+
   private async postBatchExecute(url: string, body: string): Promise<{ responseBody: string; latencyMs: number }> {
     const startedAt = Date.now();
-    const { signal, cleanup } = createTimeoutSignal(this.requestTimeoutMs);
     try {
       const response = await fetch(url, {
         method: 'POST',
@@ -198,7 +224,7 @@ export class BatchExecuteTransport {
           'content-type': 'application/x-www-form-urlencoded;charset=UTF-8',
         },
         body,
-        signal,
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
       });
 
       if (!response.ok) {
@@ -216,8 +242,6 @@ export class BatchExecuteTransport {
         throw new Error(`Request timed out after ${this.requestTimeoutMs / 1000}s`);
       }
       throw error;
-    } finally {
-      cleanup();
     }
   }
 
@@ -230,11 +254,7 @@ export class BatchExecuteTransport {
     let missingPayloadAttempts = 0;
 
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
-      if (!this.isTaskActive()) {
-        throw new TaskStoppedError(
-          `${rpcid} was not ${attempt > 1 ? 'retried' : 'sent'} because the task was stopped`
-        );
-      }
+      this.assertActive(rpcid, attempt > 1);
 
       const session = getSessionContext();
       const url = buildBatchExecuteUrl(session, [rpcid]);
@@ -242,11 +262,7 @@ export class BatchExecuteTransport {
 
       await this.aimd.acquire();
       try {
-        if (!this.isTaskActive()) {
-          throw new TaskStoppedError(
-            `${rpcid} was not ${attempt > 1 ? 'retried' : 'sent'} because the task was stopped`
-          );
-        }
+        this.assertActive(rpcid, attempt > 1);
 
         const { responseBody, latencyMs } = await this.postBatchExecute(url, body);
         const envelopes = extractWrbEnvelopes(responseBody);
@@ -264,20 +280,7 @@ export class BatchExecuteTransport {
           throw new Error('Malformed wrb.fr envelope');
         }
 
-        const rawPayload = envelope[2];
-        if (rawPayload === null || rawPayload === undefined || rawPayload === '') {
-          const code = extractEnvelopeErrorCode(envelope);
-          if (code !== undefined) {
-            throw new ApiRequestError(`Google API error ${code} for ${rpcid}`, {
-              rpcid,
-              code,
-              retryable: false,
-            });
-          }
-          throw new MissingPayloadError();
-        }
-
-        const parsed = JSON.parse(String(rawPayload)) as T;
+        const parsed = this.decodeEnvelope<T>(envelope, rpcid);
         this.aimd.onSuccess(latencyMs);
         return parsed;
       } catch (error) {
@@ -285,28 +288,15 @@ export class BatchExecuteTransport {
           throw error;
         }
 
-        lastError = error instanceof Error ? error : new Error(String(error));
-
+        lastError = this.recordTransportError(error);
         if (error instanceof MissingPayloadError) {
           missingPayloadAttempts++;
-        } else if (error instanceof HttpStatusError && error.status === 429) {
-          this.aimd.onThrottle();
-        } else {
-          this.aimd.onError();
         }
       } finally {
         this.aimd.release();
       }
 
-      if (attempt < this.maxRetries) {
-        if (!this.isTaskActive()) {
-          throw new TaskStoppedError(`${rpcid} was not retried because the task was stopped`);
-        }
-        const delay = this.aimd.backoffDelayMs(attempt, this.retryBaseDelayMs);
-        if (delay > 0) {
-          await sleep(delay);
-        }
-      }
+      await this.backoffIfNeeded(rpcid, attempt);
     }
 
     throw new ApiRequestError(
@@ -342,11 +332,7 @@ export class BatchExecuteTransport {
     let pendingIndices = chunk.map((_, idx) => idx);
 
     for (let attempt = 1; attempt <= this.maxRetries && pendingIndices.length > 0; attempt++) {
-      if (!this.isTaskActive()) {
-        throw new TaskStoppedError(
-          `Batch request was not ${attempt > 1 ? 'retried' : 'sent'} because the task was stopped`
-        );
-      }
+      this.assertActive('Batch request', attempt > 1);
 
       const session = getSessionContext();
       const activeCalls = pendingIndices.map((idx) => chunk[idx]!);
@@ -363,11 +349,7 @@ export class BatchExecuteTransport {
 
       await this.aimd.acquire();
       try {
-        if (!this.isTaskActive()) {
-          throw new TaskStoppedError(
-            `Batch request was not ${attempt > 1 ? 'retried' : 'sent'} because the task was stopped`
-          );
-        }
+        this.assertActive('Batch request', attempt > 1);
 
         const { responseBody, latencyMs } = await this.postBatchExecute(url, body);
         const envelopes = extractWrbEnvelopes(responseBody);
@@ -407,38 +389,24 @@ export class BatchExecuteTransport {
             continue;
           }
 
-          const rawPayload = env[2];
-          if (rawPayload === null || rawPayload === undefined || rawPayload === '') {
-            const code = extractEnvelopeErrorCode(env);
-            if (code !== undefined) {
-              results[origIdx] = {
-                rpcid: call.rpcid,
-                ok: false,
-                error: new ApiRequestError(`Google API error ${code} for ${call.rpcid}`, {
-                  rpcid: call.rpcid,
-                  code,
-                  retryable: false,
-                }),
-              };
-            } else {
-              missingPayloadCounts[origIdx] = (missingPayloadCounts[origIdx] ?? 0) + 1;
-              lastErrors[origIdx] = new MissingPayloadError();
-              nextPending.push(origIdx);
-            }
-            continue;
-          }
-
           try {
-            const parsed: unknown = JSON.parse(String(rawPayload));
             results[origIdx] = {
               rpcid: call.rpcid,
               ok: true,
-              data: parsed,
+              data: this.decodeEnvelope(env, call.rpcid),
             };
-          } catch (parseError) {
-            hadTransportOrEnvelopeIssue = true;
-            lastErrors[origIdx] = parseError instanceof Error ? parseError : new Error(String(parseError));
-            nextPending.push(origIdx);
+          } catch (err) {
+            if (isApiRejection(err)) {
+              results[origIdx] = { rpcid: call.rpcid, ok: false, error: err };
+            } else if (err instanceof MissingPayloadError) {
+              missingPayloadCounts[origIdx] = (missingPayloadCounts[origIdx] ?? 0) + 1;
+              lastErrors[origIdx] = err;
+              nextPending.push(origIdx);
+            } else {
+              hadTransportOrEnvelopeIssue = true;
+              lastErrors[origIdx] = err instanceof Error ? err : new Error(String(err));
+              nextPending.push(origIdx);
+            }
           }
         }
 
@@ -456,13 +424,7 @@ export class BatchExecuteTransport {
           throw error;
         }
 
-        const err = error instanceof Error ? error : new Error(String(error));
-        if (error instanceof HttpStatusError && error.status === 429) {
-          this.aimd.onThrottle();
-        } else {
-          this.aimd.onError();
-        }
-
+        const err = this.recordTransportError(error);
         for (const origIdx of pendingIndices) {
           lastErrors[origIdx] = err;
         }
@@ -470,14 +432,8 @@ export class BatchExecuteTransport {
         this.aimd.release();
       }
 
-      if (pendingIndices.length > 0 && attempt < this.maxRetries) {
-        if (!this.isTaskActive()) {
-          throw new TaskStoppedError('Batch request was not retried because the task was stopped');
-        }
-        const delay = this.aimd.backoffDelayMs(attempt, this.retryBaseDelayMs);
-        if (delay > 0) {
-          await sleep(delay);
-        }
+      if (pendingIndices.length > 0) {
+        await this.backoffIfNeeded('Batch request', attempt);
       }
     }
 

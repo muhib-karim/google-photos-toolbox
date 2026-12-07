@@ -76,12 +76,17 @@ export class DateRestorerPanel {
     if (pctText) pctText.textContent = `${pct}%`;
   }
 
-  public setRunning(running: boolean): void {
-    this.running = running;
-    if (!running) {
-      this.armed = false;
-    }
+  private runAsync(task: () => Promise<void>): void {
+    this.running = true;
     this.render();
+    void task()
+      .catch((err) => {
+        this.parseError = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        this.running = false;
+        this.render();
+      });
   }
 
   private async handleFileSelected(file: File): Promise<void> {
@@ -188,21 +193,11 @@ export class DateRestorerPanel {
       'Test 1 Item (Canary)'
     );
     canaryBtn.addEventListener('click', () => {
-      if (!this.payload) return;
-      this.running = true;
-      this.render();
-      void this.callbacks
-        .onTestCanary(this.payload, this.flipTimezone)
-        .then((res) => {
-          this.canaryComparison = res;
-        })
-        .catch((err) => {
-          this.parseError = err instanceof Error ? err.message : String(err);
-        })
-        .finally(() => {
-          this.running = false;
-          this.render();
-        });
+      const payload = this.payload;
+      if (!payload) return;
+      this.runAsync(async () => {
+        this.canaryComparison = await this.callbacks.onTestCanary(payload, this.flipTimezone);
+      });
     });
 
     const armBtn = el(
@@ -265,22 +260,12 @@ export class DateRestorerPanel {
         `Confirm & Restore ${this.payload.items.length} Dates`
       );
       confirmBtn.addEventListener('click', () => {
-        if (!this.payload) return;
+        const payload = this.payload;
+        if (!payload) return;
         this.armed = false;
-        this.running = true;
-        this.render();
-        void this.callbacks
-          .onRunRestore(this.payload, this.flipTimezone)
-          .then((result) => {
-            this.lastResult = result;
-          })
-          .catch((err) => {
-            this.parseError = err instanceof Error ? err.message : String(err);
-          })
-          .finally(() => {
-            this.running = false;
-            this.render();
-          });
+        this.runAsync(async () => {
+          this.lastResult = await this.callbacks.onRunRestore(payload, this.flipTimezone);
+        });
       });
 
       const cancelBtn = el(

@@ -1,5 +1,5 @@
 import type { ToolboxCore } from '../engine/core';
-import { getSourceActionHint } from '../engine/executor';
+import { getSourceActionHint, triggerBrowserDownload } from '../engine/executor';
 import { generateFilterDescription, SMART_RECIPES } from '../engine/recipes';
 import { getPageWindow, getSessionContext, isInLockedFolder } from '../env/session';
 import {
@@ -19,7 +19,6 @@ import {
   type LogLevel,
   type ProgressEvent,
   type SmartRecipe,
-  type SortMode,
   type Source,
   type StorageAnalysis,
 } from '../types';
@@ -123,69 +122,92 @@ interface FilterControls {
   sortBy: HTMLSelectElement;
 }
 
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+const STRING_FILTER_KEYS = [
+  'searchQuery', 'type', 'lowerBoundaryDate', 'higherBoundaryDate', 'lowerBoundarySize', 'higherBoundarySize',
+  'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'minDuration', 'maxDuration', 'quality', 'space',
+  'owned', 'archived', 'favorite', 'hasLocation', 'boundSouth', 'boundWest', 'boundNorth', 'boundEast',
+  'uploadStatus', 'fileNameRegex', 'descriptionRegex', 'similarityThreshold', 'imageHeight', 'sortBy',
+] as const;
+
+const SELECT_DEFAULTS = [
+  ['dateType', 'taken'],
+  ['intervalType', 'include'],
+  ['fileNameMatchType', 'include'],
+  ['descriptionMatchType', 'include'],
+] as const;
+
+const NUMBER_SETTINGS = [
+  ['multiplexBatchSize', 'Multiplex Batch Size (1–25)', 1, 25],
+  ['parallelTimeSlices', 'Parallel Time Slices (1–6)', 1, 6],
+  ['operationSize', 'Operation Chunk Size', 1, 500],
+  ['infoSize', 'Batch Info Size', 50, 10000],
+] as const;
+
+type NumericSettingKey = (typeof NUMBER_SETTINGS)[number][0];
+
 interface SettingsControls {
-  multiplexBatchSize: HTMLInputElement;
-  parallelTimeSlices: HTMLInputElement;
-  operationSize: HTMLInputElement;
-  infoSize: HTMLInputElement;
+  numbers: Record<NumericSettingKey, HTMLInputElement>;
   useLocalIndex: HTMLInputElement;
   keepScreenAwake: HTMLInputElement;
 }
 
-function buildSelect(
-  attrs: Record<string, string | boolean | number | undefined>,
-  options: ReadonlyArray<{ value: string; label: string }>
+function field(label: string, control: HTMLElement): HTMLElement {
+  return el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, label), control);
+}
+
+function filterInput(
+  key: keyof FilterControls,
+  type: string,
+  extra?: Record<string, string | boolean | number | undefined>
+): HTMLInputElement {
+  return el('input', {
+    type,
+    className: type === 'checkbox' ? undefined : 'gptb-input',
+    'data-filter': key,
+    ...extra,
+  });
+}
+
+function filterSelect(
+  key: keyof FilterControls,
+  options: ReadonlyArray<readonly [string, string]>
 ): HTMLSelectElement {
-  const select = el('select', { className: 'gptb-select', ...attrs });
-  for (const opt of options) {
-    select.appendChild(el('option', { value: opt.value }, opt.label));
+  const select = el('select', { className: 'gptb-select', 'data-filter': key });
+  for (const [value, label] of options) {
+    select.appendChild(el('option', { value }, label));
   }
   return select;
 }
 
 function countActiveFilters(filter: Filter): number {
-  let count = 0;
-  if (filter.searchQuery?.trim()) count += 1;
-  if (filter.type) count += 1;
-  if (filter.lowerBoundaryDate?.trim() || filter.higherBoundaryDate?.trim()) count += 1;
-  if (filter.lowerBoundarySize?.trim() || filter.higherBoundarySize?.trim()) count += 1;
-  if (
-    filter.minWidth?.trim() ||
-    filter.maxWidth?.trim() ||
-    filter.minHeight?.trim() ||
-    filter.maxHeight?.trim()
-  ) {
-    count += 1;
-  }
-  if (filter.minDuration?.trim() || filter.maxDuration?.trim()) count += 1;
-  if (filter.quality) count += 1;
-  if (filter.space) count += 1;
-  if (filter.owned) count += 1;
-  if (filter.archived) count += 1;
-  if (filter.favorite || filter.excludeFavorites === 'true') count += 1;
-  if (filter.hasLocation) count += 1;
-  if (
-    filter.boundSouth?.trim() ||
-    filter.boundWest?.trim() ||
-    filter.boundNorth?.trim() ||
-    filter.boundEast?.trim()
-  ) {
-    count += 1;
-  }
-  if (filter.uploadStatus) count += 1;
-  if (filter.fileNameRegex?.trim()) count += 1;
-  if (filter.descriptionRegex?.trim()) count += 1;
-  if (Array.isArray(filter.albumsInclude) ? filter.albumsInclude.length > 0 : Boolean(filter.albumsInclude)) {
-    count += 1;
-  }
-  if (Array.isArray(filter.albumsExclude) ? filter.albumsExclude.length > 0 : Boolean(filter.albumsExclude)) {
-    count += 1;
-  }
-  if (filter.excludeShared === 'true') count += 1;
-  if (filter.exactDuplicates) count += 1;
-  if (filter.similarityThreshold?.trim()) count += 1;
-  if (filter.sortBy) count += 1;
-  return count;
+  const hasList = (v: string | string[] | undefined): boolean =>
+    Array.isArray(v) ? v.length > 0 : Boolean(v);
+  return [
+    filter.searchQuery?.trim(),
+    filter.type,
+    filter.lowerBoundaryDate?.trim() || filter.higherBoundaryDate?.trim(),
+    filter.lowerBoundarySize?.trim() || filter.higherBoundarySize?.trim(),
+    filter.minWidth?.trim() || filter.maxWidth?.trim() || filter.minHeight?.trim() || filter.maxHeight?.trim(),
+    filter.minDuration?.trim() || filter.maxDuration?.trim(),
+    filter.quality,
+    filter.space,
+    filter.owned,
+    filter.archived,
+    filter.favorite || filter.excludeFavorites === 'true',
+    filter.hasLocation,
+    filter.boundSouth?.trim() || filter.boundWest?.trim() || filter.boundNorth?.trim() || filter.boundEast?.trim(),
+    filter.uploadStatus,
+    filter.fileNameRegex?.trim(),
+    filter.descriptionRegex?.trim(),
+    hasList(filter.albumsInclude),
+    hasList(filter.albumsExclude),
+    filter.excludeShared === 'true',
+    filter.exactDuplicates,
+    filter.similarityThreshold?.trim(),
+    filter.sortBy,
+  ].filter(Boolean).length;
 }
 
 function normalizeStringArray(val: string | string[] | undefined): string[] {
@@ -280,8 +302,7 @@ export class ToolboxApp {
   private readonly handleToggleEvent: EventListener;
   private readonly handleKeyDown: (ev: KeyboardEvent) => void;
   private readonly handleRouteEvent: EventListener;
-  private origPushState: History['pushState'] | null = null;
-  private origReplaceState: History['replaceState'] | null = null;
+  private origHistoryMethods: Partial<Pick<History, 'pushState' | 'replaceState'>> = {};
 
   constructor(core: ToolboxCore, options: ToolboxAppOptions = {}) {
     this.core = core;
@@ -435,7 +456,7 @@ export class ToolboxApp {
     this.isOpen = true;
     this.backdropEl.hidden = false;
     this.refreshRouteState();
-    void this.refreshDashboard();
+    void this.refreshDashboard(true);
   }
 
   public close(): void {
@@ -808,97 +829,47 @@ export class ToolboxApp {
 
     // Build all 21+ Filter controls
     const controls: FilterControls = {
-      searchQuery: el('input', { type: 'search', className: 'gptb-input', placeholder: 'e.g. screenshots, receipts, beach…', 'data-filter': 'searchQuery' }),
-      type: buildSelect({ 'data-filter': 'type' }, [
-        { value: '', label: 'Any media type' },
-        { value: 'image', label: 'Photos / Images' },
-        { value: 'video', label: 'Videos' },
-        { value: 'live', label: 'Live / Motion Photos' },
-      ]),
-      dateType: buildSelect({ 'data-filter': 'dateType' }, [
-        { value: 'taken', label: 'Date Taken' },
-        { value: 'uploaded', label: 'Date Uploaded' },
-      ]),
-      intervalType: buildSelect({ 'data-filter': 'intervalType' }, [
-        { value: 'include', label: 'Include Range' },
-        { value: 'exclude', label: 'Exclude Range' },
-      ]),
-      lowerBoundaryDate: el('input', { type: 'date', className: 'gptb-input', 'data-filter': 'lowerBoundaryDate' }),
-      higherBoundaryDate: el('input', { type: 'date', className: 'gptb-input', 'data-filter': 'higherBoundaryDate' }),
-      lowerBoundarySize: el('input', { type: 'text', className: 'gptb-input', placeholder: 'e.g. 10MB, 500KB', 'data-filter': 'lowerBoundarySize' }),
-      higherBoundarySize: el('input', { type: 'text', className: 'gptb-input', placeholder: 'e.g. 2GB', 'data-filter': 'higherBoundarySize' }),
-      minWidth: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Min px', min: 0, 'data-filter': 'minWidth' }),
-      maxWidth: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Max px', min: 0, 'data-filter': 'maxWidth' }),
-      minHeight: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Min px', min: 0, 'data-filter': 'minHeight' }),
-      maxHeight: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Max px', min: 0, 'data-filter': 'maxHeight' }),
-      minDuration: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Min sec', min: 0, 'data-filter': 'minDuration' }),
-      maxDuration: el('input', { type: 'number', className: 'gptb-input', placeholder: 'Max sec', min: 0, 'data-filter': 'maxDuration' }),
-      quality: buildSelect({ 'data-filter': 'quality' }, [
-        { value: '', label: 'Any quality' },
-        { value: 'original', label: 'Original Quality' },
-        { value: 'storage-saver', label: 'Storage Saver' },
-      ]),
-      space: buildSelect({ 'data-filter': 'space' }, [
-        { value: '', label: 'Any storage quota' },
-        { value: 'consuming', label: 'Consuming Quota' },
-        { value: 'non-consuming', label: 'Non-Consuming (Free)' },
-      ]),
-      owned: buildSelect({ 'data-filter': 'owned' }, [
-        { value: '', label: 'Any ownership' },
-        { value: 'true', label: 'Owned by me' },
-        { value: 'false', label: 'Not owned (Shared)' },
-      ]),
-      archived: buildSelect({ 'data-filter': 'archived' }, [
-        { value: '', label: 'Any archive status' },
-        { value: 'true', label: 'Archived only' },
-        { value: 'false', label: 'Not archived' },
-      ]),
-      favorite: buildSelect({ 'data-filter': 'favorite' }, [
-        { value: '', label: 'Any favorite status' },
-        { value: 'true', label: 'Favorites only' },
-        { value: 'false', label: 'Exclude favorites' },
-      ]),
-      hasLocation: buildSelect({ 'data-filter': 'hasLocation' }, [
-        { value: '', label: 'Any GPS status' },
-        { value: 'true', label: 'Has GPS location' },
-        { value: 'false', label: 'Missing GPS location' },
-      ]),
-      boundSouth: el('input', { type: 'text', className: 'gptb-input', placeholder: 'South lat', 'data-filter': 'boundSouth' }),
-      boundWest: el('input', { type: 'text', className: 'gptb-input', placeholder: 'West lng', 'data-filter': 'boundWest' }),
-      boundNorth: el('input', { type: 'text', className: 'gptb-input', placeholder: 'North lat', 'data-filter': 'boundNorth' }),
-      boundEast: el('input', { type: 'text', className: 'gptb-input', placeholder: 'East lng', 'data-filter': 'boundEast' }),
-      uploadStatus: buildSelect({ 'data-filter': 'uploadStatus' }, [
-        { value: '', label: 'Any upload status' },
-        { value: 'full', label: 'Complete upload' },
-        { value: 'partial', label: 'Partial / Failed upload' },
-      ]),
-      fileNameRegex: el('input', { type: 'text', className: 'gptb-input', placeholder: 'e.g. ^IMG_|\\.png$', 'data-filter': 'fileNameRegex' }),
-      fileNameMatchType: buildSelect({ 'data-filter': 'fileNameMatchType' }, [
-        { value: 'include', label: 'Match regex' },
-        { value: 'exclude', label: 'Exclude regex' },
-      ]),
-      descriptionRegex: el('input', { type: 'text', className: 'gptb-input', placeholder: 'Description regex…', 'data-filter': 'descriptionRegex' }),
-      descriptionMatchType: buildSelect({ 'data-filter': 'descriptionMatchType' }, [
-        { value: 'include', label: 'Match regex' },
-        { value: 'exclude', label: 'Exclude regex' },
-      ]),
-      excludeShared: el('input', { type: 'checkbox', 'data-filter': 'excludeShared' }),
-      exactDuplicates: el('input', { type: 'checkbox', 'data-filter': 'exactDuplicates' }),
-      similarityThreshold: el('input', { type: 'number', className: 'gptb-input', placeholder: 'e.g. 6 (0–16)', min: 0, max: 64, 'data-filter': 'similarityThreshold' }),
-      imageHeight: buildSelect({ 'data-filter': 'imageHeight' }, [
-        { value: '', label: 'Default (64px)' },
-        { value: '32', label: '32px (Fastest)' },
-        { value: '64', label: '64px (Balanced)' },
-        { value: '128', label: '128px (High Precision)' },
-      ]),
-      sortBy: buildSelect({ 'data-filter': 'sortBy' }, [
-        { value: '', label: 'Default order' },
-        { value: 'date-desc', label: 'Date: Newest first' },
-        { value: 'date-asc', label: 'Date: Oldest first' },
-        { value: 'size-desc', label: 'Size: Largest first' },
-        { value: 'size-asc', label: 'Size: Smallest first' },
-        { value: 'quota-desc', label: 'Quota: Highest impact' },
-        { value: 'name-asc', label: 'Filename: A → Z' },
+      searchQuery: filterInput('searchQuery', 'search', { placeholder: 'e.g. screenshots, receipts…' }),
+      type: filterSelect('type', [['', 'Any media type'], ['image', 'Photos / Images'], ['video', 'Videos'], ['live', 'Live / Motion Photos']]),
+      dateType: filterSelect('dateType', [['taken', 'Date Taken'], ['uploaded', 'Date Uploaded']]),
+      intervalType: filterSelect('intervalType', [['include', 'Include Range'], ['exclude', 'Exclude Range']]),
+      lowerBoundaryDate: filterInput('lowerBoundaryDate', 'date'),
+      higherBoundaryDate: filterInput('higherBoundaryDate', 'date'),
+      lowerBoundarySize: filterInput('lowerBoundarySize', 'text', { placeholder: 'e.g. 10MB, 500KB' }),
+      higherBoundarySize: filterInput('higherBoundarySize', 'text', { placeholder: 'e.g. 2GB' }),
+      minWidth: filterInput('minWidth', 'number', { placeholder: 'Min px', min: 0 }),
+      maxWidth: filterInput('maxWidth', 'number', { placeholder: 'Max px', min: 0 }),
+      minHeight: filterInput('minHeight', 'number', { placeholder: 'Min px', min: 0 }),
+      maxHeight: filterInput('maxHeight', 'number', { placeholder: 'Max px', min: 0 }),
+      minDuration: filterInput('minDuration', 'number', { placeholder: 'Min sec', min: 0 }),
+      maxDuration: filterInput('maxDuration', 'number', { placeholder: 'Max sec', min: 0 }),
+      quality: filterSelect('quality', [['', 'Any quality'], ['original', 'Original Quality'], ['storage-saver', 'Storage Saver']]),
+      space: filterSelect('space', [['', 'Any storage quota'], ['consuming', 'Consuming Quota'], ['non-consuming', 'Non-Consuming (Free)']]),
+      owned: filterSelect('owned', [['', 'Any ownership'], ['true', 'Owned by me'], ['false', 'Not owned (Shared)']]),
+      archived: filterSelect('archived', [['', 'Any archive status'], ['true', 'Archived only'], ['false', 'Not archived']]),
+      favorite: filterSelect('favorite', [['', 'Any favorite status'], ['true', 'Favorites only'], ['false', 'Exclude favorites']]),
+      hasLocation: filterSelect('hasLocation', [['', 'Any GPS status'], ['true', 'Has GPS location'], ['false', 'Missing GPS location']]),
+      boundSouth: filterInput('boundSouth', 'text', { placeholder: 'South lat' }),
+      boundWest: filterInput('boundWest', 'text', { placeholder: 'West lng' }),
+      boundNorth: filterInput('boundNorth', 'text', { placeholder: 'North lat' }),
+      boundEast: filterInput('boundEast', 'text', { placeholder: 'East lng' }),
+      uploadStatus: filterSelect('uploadStatus', [['', 'Any upload status'], ['full', 'Complete upload'], ['partial', 'Partial / Failed upload']]),
+      fileNameRegex: filterInput('fileNameRegex', 'text', { placeholder: 'e.g. ^IMG_|\\.png$' }),
+      fileNameMatchType: filterSelect('fileNameMatchType', [['include', 'Match regex'], ['exclude', 'Exclude regex']]),
+      descriptionRegex: filterInput('descriptionRegex', 'text', { placeholder: 'Description regex…' }),
+      descriptionMatchType: filterSelect('descriptionMatchType', [['include', 'Match regex'], ['exclude', 'Exclude regex']]),
+      excludeShared: filterInput('excludeShared', 'checkbox'),
+      exactDuplicates: filterInput('exactDuplicates', 'checkbox'),
+      similarityThreshold: filterInput('similarityThreshold', 'number', { placeholder: 'e.g. 6 (0–16)', min: 0, max: 64 }),
+      imageHeight: filterSelect('imageHeight', [['', 'Default (64px)'], ['32', '32px (Fastest)'], ['64', '64px (Balanced)'], ['128', '128px (High Precision)']]),
+      sortBy: filterSelect('sortBy', [
+        ['', 'Default order'],
+        ['date-desc', 'Date: Newest first'],
+        ['date-asc', 'Date: Oldest first'],
+        ['size-desc', 'Size: Largest first'],
+        ['size-asc', 'Size: Smallest first'],
+        ['quota-desc', 'Quota: Highest impact'],
+        ['name-asc', 'Filename: A → Z'],
       ]),
     };
 
@@ -913,9 +884,6 @@ export class ToolboxApp {
       ctrl.addEventListener('input', onControlChange);
       ctrl.addEventListener('change', onControlChange);
     }
-
-    const field = (label: string, input: HTMLElement): HTMLElement =>
-      el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, label), input);
 
     this.activeFilterBadgeEl = el(
       'span',
@@ -1166,7 +1134,7 @@ export class ToolboxApp {
       'Download JSONL'
     );
     downloadBtn.addEventListener('click', () => {
-      this.downloadTextFile(`gptb-logs-${Date.now()}.jsonl`, this.ringLog.toJsonl(), 'application/x-ndjson');
+      triggerBrowserDownload(`gptb-logs-${Date.now()}.jsonl`, this.ringLog.toJsonl(), 'application/x-ndjson');
     });
 
     const clearBtn = el(
@@ -1200,49 +1168,24 @@ export class ToolboxApp {
     );
 
     const s = this.core.settings ?? DEFAULT_ENGINE_SETTINGS;
+    const numbers = {} as Record<NumericSettingKey, HTMLInputElement>;
+    const numberFields: HTMLElement[] = [];
+    for (const [key, label, min, max] of NUMBER_SETTINGS) {
+      const input = el('input', {
+        type: 'number',
+        className: 'gptb-input',
+        min,
+        max,
+        value: s[key],
+        'data-setting': key,
+      });
+      numbers[key] = input;
+      numberFields.push(field(label, input));
+    }
     const settingsControls: SettingsControls = {
-      multiplexBatchSize: el('input', {
-        type: 'number',
-        className: 'gptb-input',
-        min: 1,
-        max: 25,
-        value: s.multiplexBatchSize,
-        'data-setting': 'multiplexBatchSize',
-      }),
-      parallelTimeSlices: el('input', {
-        type: 'number',
-        className: 'gptb-input',
-        min: 1,
-        max: 6,
-        value: s.parallelTimeSlices,
-        'data-setting': 'parallelTimeSlices',
-      }),
-      operationSize: el('input', {
-        type: 'number',
-        className: 'gptb-input',
-        min: 1,
-        max: 500,
-        value: s.operationSize,
-        'data-setting': 'operationSize',
-      }),
-      infoSize: el('input', {
-        type: 'number',
-        className: 'gptb-input',
-        min: 50,
-        max: 10000,
-        value: s.infoSize,
-        'data-setting': 'infoSize',
-      }),
-      useLocalIndex: el('input', {
-        type: 'checkbox',
-        checked: s.useLocalIndex,
-        'data-setting': 'useLocalIndex',
-      }),
-      keepScreenAwake: el('input', {
-        type: 'checkbox',
-        checked: s.keepScreenAwake,
-        'data-setting': 'keepScreenAwake',
-      }),
+      numbers,
+      useLocalIndex: el('input', { type: 'checkbox', checked: s.useLocalIndex, 'data-setting': 'useLocalIndex' }),
+      keepScreenAwake: el('input', { type: 'checkbox', checked: s.keepScreenAwake, 'data-setting': 'keepScreenAwake' }),
     };
     this.settingsControls = settingsControls;
 
@@ -1254,13 +1197,12 @@ export class ToolboxApp {
     );
     saveBtn.addEventListener('click', () => {
       const next: Partial<EngineSettings> = {
-        multiplexBatchSize: this.clampInt(settingsControls.multiplexBatchSize.value, 1, 25, DEFAULT_ENGINE_SETTINGS.multiplexBatchSize),
-        parallelTimeSlices: this.clampInt(settingsControls.parallelTimeSlices.value, 1, 6, DEFAULT_ENGINE_SETTINGS.parallelTimeSlices),
-        operationSize: this.clampInt(settingsControls.operationSize.value, 1, 500, DEFAULT_ENGINE_SETTINGS.operationSize),
-        infoSize: this.clampInt(settingsControls.infoSize.value, 50, 10000, DEFAULT_ENGINE_SETTINGS.infoSize),
         useLocalIndex: settingsControls.useLocalIndex.checked,
         keepScreenAwake: settingsControls.keepScreenAwake.checked,
       };
+      for (const [key, , min, max] of NUMBER_SETTINGS) {
+        next[key] = this.clampInt(settingsControls.numbers[key].value, min, max, DEFAULT_ENGINE_SETTINGS[key]);
+      }
       this.core.updateSettings(next);
       this.pushLog('success', 'Engine settings saved.');
     });
@@ -1277,21 +1219,11 @@ export class ToolboxApp {
       this.pushLog('info', 'Engine settings reset to defaults.');
     });
 
-    const field = (label: string, input: HTMLElement): HTMLElement =>
-      el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, label), input);
-
     const settingsCard = el(
       'div',
       { className: 'gptb-card', 'data-role': 'settings-form' },
       el('h3', { className: 'gptb-card-title' }, 'Engine Settings'),
-      el(
-        'div',
-        { className: 'gptb-grid-4' },
-        field('Multiplex Batch Size (1–25)', settingsControls.multiplexBatchSize),
-        field('Parallel Time Slices (1–6)', settingsControls.parallelTimeSlices),
-        field('Operation Chunk Size', settingsControls.operationSize),
-        field('Batch Info Size', settingsControls.infoSize)
-      ),
+      el('div', { className: 'gptb-grid-4' }, ...numberFields),
       el(
         'div',
         { className: 'gptb-row' },
@@ -1333,14 +1265,7 @@ export class ToolboxApp {
         void this.loadAlbums(true);
       });
 
-      this.actionParamsEl.appendChild(
-        el(
-          'div',
-          { className: 'gptb-field' },
-          el('label', { className: 'gptb-label' }, 'Target Album'),
-          el('div', { className: 'gptb-row' }, select, refreshBtn)
-        )
-      );
+      this.actionParamsEl.appendChild(field('Target Album', el('div', { className: 'gptb-row' }, select, refreshBtn)));
     } else if (this.selectedAction === 'toNewAlbum') {
       const input = el('input', {
         type: 'text',
@@ -1349,9 +1274,7 @@ export class ToolboxApp {
         'data-action-param': 'newTargetAlbumName',
       });
       this.newAlbumNameInputEl = input;
-      this.actionParamsEl.appendChild(
-        el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, 'New Album Name'), input)
-      );
+      this.actionParamsEl.appendChild(field('New Album Name', input));
     } else if (this.selectedAction === 'setGeoData') {
       this.geoLatInputEl = el('input', { type: 'number', step: 'any', className: 'gptb-input', placeholder: 'Latitude (e.g. 37.7749)', 'data-action-param': 'geoLat' });
       this.geoLngInputEl = el('input', { type: 'number', step: 'any', className: 'gptb-input', placeholder: 'Longitude (e.g. -122.4194)', 'data-action-param': 'geoLng' });
@@ -1360,9 +1283,9 @@ export class ToolboxApp {
         el(
           'div',
           { className: 'gptb-grid-3' },
-          el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, 'Latitude'), this.geoLatInputEl),
-          el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, 'Longitude'), this.geoLngInputEl),
-          el('div', { className: 'gptb-field' }, el('label', { className: 'gptb-label' }, 'Place ID'), this.geoPlaceIdInputEl)
+          field('Latitude', this.geoLatInputEl),
+          field('Longitude', this.geoLngInputEl),
+          field('Place ID', this.geoPlaceIdInputEl)
         )
       );
     }
@@ -1473,91 +1396,40 @@ export class ToolboxApp {
     const c = this.filterControls;
     if (!c) return;
 
-    const val = (input: HTMLInputElement | HTMLSelectElement): string | undefined => {
-      const trimmed = input.value.trim();
-      return trimmed.length > 0 ? trimmed : undefined;
-    };
+    const next: Record<string, unknown> = {};
+    for (const key of STRING_FILTER_KEYS) {
+      const trimmed = c[key].value.trim();
+      if (trimmed.length > 0) next[key] = trimmed;
+    }
+    for (const [key, fallback] of SELECT_DEFAULTS) {
+      next[key] = c[key].value || fallback;
+    }
+    if (c.excludeShared.checked) next.excludeShared = 'true';
+    if (c.exactDuplicates.checked) next.exactDuplicates = true;
 
-    const next: Filter = {
-      searchQuery: val(c.searchQuery),
-      type: val(c.type) as Filter['type'],
-      dateType: (c.dateType.value as Filter['dateType']) || 'taken',
-      intervalType: (c.intervalType.value as Filter['intervalType']) || 'include',
-      lowerBoundaryDate: val(c.lowerBoundaryDate),
-      higherBoundaryDate: val(c.higherBoundaryDate),
-      lowerBoundarySize: val(c.lowerBoundarySize),
-      higherBoundarySize: val(c.higherBoundarySize),
-      minWidth: val(c.minWidth),
-      maxWidth: val(c.maxWidth),
-      minHeight: val(c.minHeight),
-      maxHeight: val(c.maxHeight),
-      minDuration: val(c.minDuration),
-      maxDuration: val(c.maxDuration),
-      quality: val(c.quality) as Filter['quality'],
-      space: val(c.space) as Filter['space'],
-      owned: val(c.owned) as Filter['owned'],
-      archived: val(c.archived) as Filter['archived'],
-      favorite: val(c.favorite) as Filter['favorite'],
-      hasLocation: val(c.hasLocation) as Filter['hasLocation'],
-      boundSouth: val(c.boundSouth),
-      boundWest: val(c.boundWest),
-      boundNorth: val(c.boundNorth),
-      boundEast: val(c.boundEast),
-      uploadStatus: val(c.uploadStatus) as Filter['uploadStatus'],
-      fileNameRegex: val(c.fileNameRegex),
-      fileNameMatchType: (c.fileNameMatchType.value as Filter['fileNameMatchType']) || 'include',
-      descriptionRegex: val(c.descriptionRegex),
-      descriptionMatchType: (c.descriptionMatchType.value as Filter['descriptionMatchType']) || 'include',
-      excludeShared: c.excludeShared.checked ? 'true' : undefined,
-      exactDuplicates: c.exactDuplicates.checked ? true : undefined,
-      similarityThreshold: val(c.similarityThreshold),
-      imageHeight: val(c.imageHeight),
-      sortBy: val(c.sortBy) as SortMode | undefined,
-      albumsInclude: this.albumsIncludePicker.getSelectedKeys().length > 0 ? this.albumsIncludePicker.getSelectedKeys() : undefined,
-      albumsExclude: this.albumsExcludePicker.getSelectedKeys().length > 0 ? this.albumsExcludePicker.getSelectedKeys() : undefined,
-    };
+    const inc = this.albumsIncludePicker.getSelectedKeys();
+    const exc = this.albumsExcludePicker.getSelectedKeys();
+    if (inc.length > 0) next.albumsInclude = inc;
+    if (exc.length > 0) next.albumsExclude = exc;
 
-    this.filter = next;
+    this.filter = next as Filter;
   }
 
   private applyFilterToInputs(filter: Filter): void {
     const c = this.filterControls;
     if (!c) return;
 
-    c.searchQuery.value = filter.searchQuery ?? '';
-    c.type.value = filter.type ?? '';
-    c.dateType.value = filter.dateType ?? 'taken';
-    c.intervalType.value = filter.intervalType ?? 'include';
-    c.lowerBoundaryDate.value = filter.lowerBoundaryDate ?? '';
-    c.higherBoundaryDate.value = filter.higherBoundaryDate ?? '';
-    c.lowerBoundarySize.value = filter.lowerBoundarySize ?? '';
-    c.higherBoundarySize.value = filter.higherBoundarySize ?? '';
-    c.minWidth.value = filter.minWidth ?? '';
-    c.maxWidth.value = filter.maxWidth ?? '';
-    c.minHeight.value = filter.minHeight ?? '';
-    c.maxHeight.value = filter.maxHeight ?? '';
-    c.minDuration.value = filter.minDuration ?? '';
-    c.maxDuration.value = filter.maxDuration ?? '';
-    c.quality.value = filter.quality ?? '';
-    c.space.value = filter.space ?? '';
-    c.owned.value = filter.owned ?? '';
-    c.archived.value = filter.archived ?? '';
-    c.favorite.value = filter.favorite ?? (filter.excludeFavorites === 'true' ? 'false' : '');
-    c.hasLocation.value = filter.hasLocation ?? '';
-    c.boundSouth.value = filter.boundSouth ?? '';
-    c.boundWest.value = filter.boundWest ?? '';
-    c.boundNorth.value = filter.boundNorth ?? '';
-    c.boundEast.value = filter.boundEast ?? '';
-    c.uploadStatus.value = filter.uploadStatus ?? '';
-    c.fileNameRegex.value = filter.fileNameRegex ?? '';
-    c.fileNameMatchType.value = filter.fileNameMatchType ?? 'include';
-    c.descriptionRegex.value = filter.descriptionRegex ?? '';
-    c.descriptionMatchType.value = filter.descriptionMatchType ?? 'include';
+    for (const key of STRING_FILTER_KEYS) {
+      c[key].value = (filter[key] as string | undefined) ?? '';
+    }
+    for (const [key, fallback] of SELECT_DEFAULTS) {
+      c[key].value = filter[key] ?? fallback;
+    }
+    if (!filter.favorite && filter.excludeFavorites === 'true') {
+      c.favorite.value = 'false';
+    }
     c.excludeShared.checked = filter.excludeShared === 'true';
     c.exactDuplicates.checked = Boolean(filter.exactDuplicates);
-    c.similarityThreshold.value = filter.similarityThreshold ?? '';
-    c.imageHeight.value = filter.imageHeight ?? '';
-    c.sortBy.value = filter.sortBy ?? '';
 
     this.albumsIncludePicker.setSelectedKeys(normalizeStringArray(filter.albumsInclude));
     this.albumsExcludePicker.setSelectedKeys(normalizeStringArray(filter.albumsExclude));
@@ -1622,8 +1494,7 @@ export class ToolboxApp {
         `Preview matched ${result.totalCount} items (${formatBytes(result.totalBytes)}) in ${result.elapsedMs.toFixed(1)}ms.`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('error', `Preview failed: ${msg}`);
+      this.pushLog('error', `Preview failed: ${errMsg(err)}`);
     } finally {
       this.setBusy(false, 'Ready');
     }
@@ -1692,8 +1563,7 @@ export class ToolboxApp {
         `Action ${summary.actionId}: applied ${summary.appliedCount}/${summary.matchedCount}, failed ${summary.failedCount}.`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('error', `Action failed: ${msg}`);
+      this.pushLog('error', `Action failed: ${errMsg(err)}`);
     } finally {
       this.setBusy(false, 'Ready');
     }
@@ -1710,8 +1580,7 @@ export class ToolboxApp {
       }
       this.pushLog('info', `Loaded ${albums.length} albums.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('error', `Failed to load albums: ${msg}`);
+      this.pushLog('error', `Failed to load albums: ${errMsg(err)}`);
     }
   }
 
@@ -1725,8 +1594,7 @@ export class ToolboxApp {
       ]);
       this.storageDashboard.update(analysis, stats);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('warn', `Dashboard refresh note: ${msg}`);
+      this.pushLog('warn', `Dashboard refresh note: ${errMsg(err)}`);
     }
   }
 
@@ -1738,8 +1606,7 @@ export class ToolboxApp {
       this.pushLog('success', `${mode === 'full' ? 'Full' : 'Delta'} sync completed.`);
       await this.refreshDashboard();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('error', `Sync failed: ${msg}`);
+      this.pushLog('error', `Sync failed: ${errMsg(err)}`);
     } finally {
       this.setBusy(false, 'Ready');
     }
@@ -1754,8 +1621,7 @@ export class ToolboxApp {
       this.pushLog('info', 'Local index cleared.');
       await this.refreshDashboard();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.pushLog('error', `Failed to clear index: ${msg}`);
+      this.pushLog('error', `Failed to clear index: ${errMsg(err)}`);
     }
   }
 
@@ -1906,10 +1772,9 @@ export class ToolboxApp {
   private populateSettingsInputs(settings: EngineSettings): void {
     const sc = this.settingsControls;
     if (!sc) return;
-    sc.multiplexBatchSize.value = String(settings.multiplexBatchSize);
-    sc.parallelTimeSlices.value = String(settings.parallelTimeSlices);
-    sc.operationSize.value = String(settings.operationSize);
-    sc.infoSize.value = String(settings.infoSize);
+    for (const [key] of NUMBER_SETTINGS) {
+      sc.numbers[key].value = String(settings[key]);
+    }
     sc.useLocalIndex.checked = settings.useLocalIndex;
     sc.keepScreenAwake.checked = settings.keepScreenAwake;
   }
@@ -1943,16 +1808,18 @@ export class ToolboxApp {
       },
       svgIcon(ICONS.toolbox, 20)
     );
-    btn.style.background = 'transparent';
-    btn.style.border = 'none';
-    btn.style.cursor = 'pointer';
-    btn.style.color = 'inherit';
-    btn.style.display = 'inline-flex';
-    btn.style.alignItems = 'center';
-    btn.style.justifyContent = 'center';
-    btn.style.minWidth = '44px';
-    btn.style.minHeight = '44px';
-    btn.style.borderRadius = '999px';
+    Object.assign(btn.style, {
+      background: 'transparent',
+      border: 'none',
+      cursor: 'pointer',
+      color: 'inherit',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: '44px',
+      minHeight: '44px',
+      borderRadius: '999px',
+    });
     btn.addEventListener('click', () => this.toggle());
 
     navbar.appendChild(btn);
@@ -1964,28 +1831,19 @@ export class ToolboxApp {
   private installRouteObserver(): void {
     const targetWin = getPageWindow() ?? window;
     this.routeTargetWindow = targetWin;
-    targetWin.addEventListener('popstate', this.handleRouteEvent);
-    targetWin.addEventListener('hashchange', this.handleRouteEvent);
-    if (targetWin !== window) {
-      window.addEventListener('popstate', this.handleRouteEvent);
-      window.addEventListener('hashchange', this.handleRouteEvent);
+    for (const win of new Set([targetWin, window])) {
+      win.addEventListener('popstate', this.handleRouteEvent);
+      win.addEventListener('hashchange', this.handleRouteEvent);
     }
 
-    if (typeof targetWin.history !== 'undefined') {
-      const hist = targetWin.history;
-      if (typeof hist.pushState === 'function' && !this.origPushState) {
-        const origPush = hist.pushState.bind(hist);
-        this.origPushState = hist.pushState;
-        hist.pushState = (...args: Parameters<History['pushState']>): void => {
-          origPush(...args);
-          this.refreshRouteState();
-        };
-      }
-      if (typeof hist.replaceState === 'function' && !this.origReplaceState) {
-        const origReplace = hist.replaceState.bind(hist);
-        this.origReplaceState = hist.replaceState;
-        hist.replaceState = (...args: Parameters<History['replaceState']>): void => {
-          origReplace(...args);
+    const hist = targetWin.history;
+    if (!hist) return;
+    for (const method of ['pushState', 'replaceState'] as const) {
+      if (typeof hist[method] === 'function' && !this.origHistoryMethods[method]) {
+        const orig = hist[method].bind(hist);
+        this.origHistoryMethods[method] = hist[method];
+        hist[method] = (...args: Parameters<History['pushState']>): void => {
+          orig(...args);
           this.refreshRouteState();
         };
       }
@@ -1994,43 +1852,21 @@ export class ToolboxApp {
 
   private teardownRouteObserver(): void {
     const targetWin = this.routeTargetWindow ?? getPageWindow() ?? window;
-    targetWin.removeEventListener('popstate', this.handleRouteEvent);
-    targetWin.removeEventListener('hashchange', this.handleRouteEvent);
-    if (targetWin !== window) {
-      window.removeEventListener('popstate', this.handleRouteEvent);
-      window.removeEventListener('hashchange', this.handleRouteEvent);
+    for (const win of new Set([targetWin, window])) {
+      win.removeEventListener('popstate', this.handleRouteEvent);
+      win.removeEventListener('hashchange', this.handleRouteEvent);
     }
 
-    if (typeof targetWin.history !== 'undefined') {
-      if (this.origPushState) {
-        targetWin.history.pushState = this.origPushState;
-        this.origPushState = null;
-      }
-      if (this.origReplaceState) {
-        targetWin.history.replaceState = this.origReplaceState;
-        this.origReplaceState = null;
+    const hist = targetWin.history;
+    if (hist) {
+      for (const method of ['pushState', 'replaceState'] as const) {
+        const orig = this.origHistoryMethods[method];
+        if (orig) {
+          hist[method] = orig;
+          delete this.origHistoryMethods[method];
+        }
       }
     }
     this.routeTargetWindow = null;
-  }
-
-  private downloadTextFile(fileName: string, content: string, mimeType: string): void {
-    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      return;
-    }
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = el('a', { href: url, download: fileName });
-    link.style.display = 'none';
-    const parent = document.body ?? document.documentElement;
-    parent?.appendChild(link);
-    try {
-      link.click();
-    } finally {
-      link.remove();
-      if (typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(url);
-      }
-    }
   }
 }
