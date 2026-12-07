@@ -507,8 +507,8 @@ async function initDemo(): Promise<void> {
     void simItems;
     void clusterByMultiIndexHashing;
 
-    // 3. RingLog vs naive DOM append (5,000 log lines)
-    const logCount = 5_000;
+    // 3. RingLog vs naive DOM append (10,000 log lines)
+    const logCount = 10_000;
     const scratch = document.createElement('div');
     scratch.style.cssText = 'position:fixed;left:-9999px;top:0;width:300px;height:120px;overflow:auto;';
     document.body.appendChild(scratch);

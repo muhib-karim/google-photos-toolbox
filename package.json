@@ -1,7 +1,7 @@
 {
   "name": "google-photos-toolbox",
   "displayName": "Google Photos Toolbox",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Ultra-fast, lightweight, cross-platform bulk organizer, local indexer, deduplicator, and date restorer for Google Photos across Desktop & Mobile browsers.",
   "type": "module",
   "license": "MIT",

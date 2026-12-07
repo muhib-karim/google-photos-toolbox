@@ -1,7 +1,7 @@
 import type { ToolboxCore } from '../engine/core';
 import { getSourceActionHint } from '../engine/executor';
 import { generateFilterDescription, SMART_RECIPES } from '../engine/recipes';
-import { getSessionContext, isInLockedFolder } from '../env/session';
+import { getPageWindow, getSessionContext, isInLockedFolder } from '../env/session';
 import {
   DEFAULT_ENGINE_SETTINGS,
   type ActionExecutionOptions,
@@ -1959,12 +1959,20 @@ export class ToolboxApp {
     this.navButtonInjected = btn;
   }
 
-  private installRouteObserver(): void {
-    window.addEventListener('popstate', this.handleRouteEvent);
-    window.addEventListener('hashchange', this.handleRouteEvent);
+  private routeTargetWindow: Window | null = null;
 
-    if (typeof window.history !== 'undefined') {
-      const hist = window.history;
+  private installRouteObserver(): void {
+    const targetWin = getPageWindow() ?? window;
+    this.routeTargetWindow = targetWin;
+    targetWin.addEventListener('popstate', this.handleRouteEvent);
+    targetWin.addEventListener('hashchange', this.handleRouteEvent);
+    if (targetWin !== window) {
+      window.addEventListener('popstate', this.handleRouteEvent);
+      window.addEventListener('hashchange', this.handleRouteEvent);
+    }
+
+    if (typeof targetWin.history !== 'undefined') {
+      const hist = targetWin.history;
       if (typeof hist.pushState === 'function' && !this.origPushState) {
         const origPush = hist.pushState.bind(hist);
         this.origPushState = hist.pushState;
@@ -1985,19 +1993,25 @@ export class ToolboxApp {
   }
 
   private teardownRouteObserver(): void {
-    window.removeEventListener('popstate', this.handleRouteEvent);
-    window.removeEventListener('hashchange', this.handleRouteEvent);
+    const targetWin = this.routeTargetWindow ?? getPageWindow() ?? window;
+    targetWin.removeEventListener('popstate', this.handleRouteEvent);
+    targetWin.removeEventListener('hashchange', this.handleRouteEvent);
+    if (targetWin !== window) {
+      window.removeEventListener('popstate', this.handleRouteEvent);
+      window.removeEventListener('hashchange', this.handleRouteEvent);
+    }
 
-    if (typeof window.history !== 'undefined') {
+    if (typeof targetWin.history !== 'undefined') {
       if (this.origPushState) {
-        window.history.pushState = this.origPushState;
+        targetWin.history.pushState = this.origPushState;
         this.origPushState = null;
       }
       if (this.origReplaceState) {
-        window.history.replaceState = this.origReplaceState;
+        targetWin.history.replaceState = this.origReplaceState;
         this.origReplaceState = null;
       }
     }
+    this.routeTargetWindow = null;
   }
 
   private downloadTextFile(fileName: string, content: string, mimeType: string): void {

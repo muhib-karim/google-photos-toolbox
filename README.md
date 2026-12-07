@@ -89,7 +89,7 @@ Run `pnpm bench` locally to regenerate [`benchmarks/results.json`](benchmarks/re
 | **Universal Userscript** | `dist/google-photos-toolbox.user.js` | 205.95 KB | **57.26 KB gzip** |
 | **Chromium MV3 Extension** | `dist/google-photos-toolbox-chromium-mv3.zip` | 67.18 KB | Complete `.zip` w/ PNG icons |
 | **Firefox Desktop + Android** | `dist/google-photos-toolbox-firefox.xpi` | 67.80 KB | Complete `.xpi` w/ `gecko_android` |
-| **Stock Mobile Bookmarklet** | `dist/bookmarklet-loader.txt` | **0.32 KB** | 320 bytes (1-tap loader) |
+| **Stock Mobile Bookmarklet** | `dist/bookmarklet-loader.txt` | **0.32 KB** | 332 bytes (1-tap loader) |
 | **Live 50k Showcase Bundle** | `docs/demo-bundle.js` | 213.86 KB | **60.74 KB gzip** |
 
 > **Honest Engineering Note:** Client-side filtering, IndexedDB local queries, MIH perceptual clustering, RingLog rendering, and HTTP multiplexing deliver real, reproducible 10×–1,000×+ gains. However, **cold first-time library ingestion** and **bulk server mutations** (trashing, archiving, timestamp updates) remain fundamentally bounded by Google Photos' own server processing time and per-account rate limits. Toolbox uses AIMD adaptive concurrency and jittered backoff to run right at Google's safe throughput ceiling without triggering 429 failures.

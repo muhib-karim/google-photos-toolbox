@@ -732,7 +732,7 @@
         <a class="brand" href="#">
           <img src="./assets/logo.svg" alt="Google Photos Toolbox" />
           <span>Google Photos Toolbox</span>
-          <span class="ver-pill">v1.0.0</span>
+          <span class="ver-pill">v1.0.1</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="#live-benchmark">Live Benchmark</a>
@@ -842,10 +842,10 @@
             </div>
             <div class="bench-results-grid">
               <div class="bench-metric">
-                <div class="bench-metric-title">50,000 Items · 8 Active Filters</div>
+                <div class="bench-metric-title">50,000 Items · 9 Active Filters</div>
                 <div class="bench-metric-big" id="live-filter-speedup">—</div>
                 <div class="bench-metric-sub" id="live-filter-detail">
-                  GPTB single-pass vs GPTK 17-pass clone
+                  GPTB single-pass vs GPTK multi-pass clone
                 </div>
               </div>
               <div class="bench-metric">
@@ -870,7 +870,7 @@
       <section id="benchmarks">
         <div class="container">
           <div class="section-head">
-            <div class="section-kicker">Reproducible Node.js Suite (`pnpm bench`)</div>
+            <div class="section-kicker">Reproducible Node.js Suite (<code>pnpm bench</code>)</div>
             <h2>Head-to-Head Architecture Benchmarks</h2>
             <p class="section-desc">
               Deterministic benchmarks comparing legacy GPTK v3.3.1 algorithms against Google Photos
@@ -1301,7 +1301,7 @@
               </p>
             </div>
             <div class="feature-card">
-              <h3>Date Restorer (`gptk-date-restorer`)</h3>
+              <h3>Date Restorer (<code>gptk-date-restorer</code>)</h3>
               <p>
                 Import standard JSON date-fix tuples with built-in account verification, resumable
                 checkpoints, and 20× multiplexed <code>DaSgWe</code> writes.

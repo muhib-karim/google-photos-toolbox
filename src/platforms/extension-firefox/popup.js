@@ -1,4 +1,4 @@
-/* global browser, chrome, document, window */
+/* global browser, chrome, document, window, URL */
 
 const extApi = typeof browser !== 'undefined' ? browser : chrome;
 const PHOTOS_ORIGIN = 'https://photos.google.com';
@@ -9,7 +9,12 @@ async function getActiveTab() {
 }
 
 function isPhotosTab(tab) {
-  return Boolean(tab && typeof tab.url === 'string' && tab.url.startsWith(PHOTOS_ORIGIN));
+  if (!tab || typeof tab.url !== 'string') return false;
+  try {
+    return new URL(tab.url).origin === PHOTOS_ORIGIN;
+  } catch {
+    return false;
+  }
 }
 
 async function initPopup() {
