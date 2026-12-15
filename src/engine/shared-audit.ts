@@ -7,8 +7,8 @@ import type {
 
 const TOP_OFFENDERS_LIMIT = 5;
 const STORAGE_SAVER_RECLAIM_FACTOR = 0.6;
-const FORMULA_INJECTION_RE = /^[=+\-@\t\r]/;
-const LEADING_WS_FORMULA_RE = /^\s*[=+\-@]/;
+const FORMULA_INJECTION_RE = /^[=+\-@\t\r\n]/;
+const LEADING_WS_FORMULA_RE = /^[\s\u200B-\u200D\uFEFF]*[=+\-@]/;
 
 const SHARED_AUDIT_CSV_HEADERS = [
   'recordType',

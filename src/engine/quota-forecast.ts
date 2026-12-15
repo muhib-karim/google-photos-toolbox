@@ -8,10 +8,11 @@ import type {
   SharedQuotaAuditReport,
   StorageQuota,
 } from '../types';
-import { filterMediaSinglePass } from './filters';
+import { compileFilterPredicate } from './filters';
 import { normalizeGeoCoordinates } from './geo';
 import { SMART_RECIPES } from './recipes';
 import { findExactDuplicates } from './similarity';
+import { computeQuotaBurnFlat, isWasmAccelActive } from './wasm-accel';
 
 const DAYS_PER_MONTH = 30.4375;
 const MS_PER_DAY = 86_400_000;
@@ -64,12 +65,35 @@ function formatUtcYearMonth(year: number, monthIndex0: number): string {
   return `${y}-${m}`;
 }
 
-function timestampToUtcYearMonth(tsMs: number): string {
-  const date = new Date(tsMs);
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
+function findMonthBucketIndex(monthBounds: Float64Array, monthsWindow: number, tsMs: number): number {
+  if (tsMs < monthBounds[0] || tsMs >= monthBounds[monthsWindow]) return -1;
+  let lo = 0;
+  let hi = monthsWindow;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (monthBounds[mid] <= tsMs) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
 }
+
+const TREND_BY_CODE: readonly QuotaForecastReport['trendDirection'][] = [
+  'insufficient-data',
+  'steady',
+  'accelerating',
+  'decelerating',
+];
+
+const STATUS_BY_CODE: readonly QuotaForecastReport['status'][] = [
+  'no-data',
+  'full',
+  'healthy',
+  'warning',
+  'critical',
+];
 
 function dimensionStatus(score: number): 'good' | 'warn' | 'critical' {
   if (score >= 15) return 'good';
@@ -169,104 +193,236 @@ export function forecastStorageQuota(
       ? Math.max(1, Math.min(60, Math.floor(options.monthsWindow)))
       : DEFAULT_MONTHS_WINDOW;
 
-  // 1. Build chronological UTC YYYY-MM monthly buckets ending at nowMs.
+  // 1. Build chronological UTC YYYY-MM monthly buckets & precomputed UTC epoch bounds.
   const nowDate = new Date(nowMs);
   const nowYear = nowDate.getUTCFullYear();
   const nowMonth = nowDate.getUTCMonth();
 
   const monthlySeries: MonthlyBurnPoint[] = new Array(monthsWindow);
-  const bucketByMonth = new Map<string, MonthlyBurnPoint>();
+  const monthBounds = new Float64Array(monthsWindow + 1);
 
   for (let i = 0; i < monthsWindow; i++) {
     const offset = monthsWindow - 1 - i;
     const month = formatUtcYearMonth(nowYear, nowMonth - offset);
-    const point: MonthlyBurnPoint = {
+    monthBounds[i] = Date.UTC(nowYear, nowMonth - offset, 1);
+    monthlySeries[i] = {
       month,
       bytes: 0,
       itemCount: 0,
       videoBytes: 0,
       photoBytes: 0,
     };
-    monthlySeries[i] = point;
-    bucketByMonth.set(month, point);
   }
+  monthBounds[monthsWindow] = Date.UTC(nowYear, nowMonth + 1, 1);
 
-  // 2. Single pass over items for time-series, all-time span, and health counters.
+  const totalAvailableBytes =
+    typeof quota?.totalAvailable === 'number' &&
+    Number.isFinite(quota.totalAvailable) &&
+    quota.totalAvailable > 0
+      ? quota.totalAvailable
+      : 0;
+
+  const totalUsedOverride =
+    typeof quota?.totalUsed === 'number' &&
+    Number.isFinite(quota.totalUsed) &&
+    quota.totalUsed >= 0
+      ? quota.totalUsed
+      : typeof quota?.usedByGPhotos === 'number' &&
+          Number.isFinite(quota.usedByGPhotos) &&
+          quota.usedByGPhotos >= 0
+        ? quota.usedByGPhotos
+        : -1;
+
+  // 2-4. Single-pass burn-rate aggregation, trend classification, and fill projection.
   let totalConsumingBytes = 0;
   let minConsumingTs: number | null = null;
   let maxConsumingTs: number | null = null;
   let withGpsCount = 0;
   let partialUploadCount = 0;
   let nonOwnedConsumingBytes = 0;
+  let monthlyBurnBytes = 0;
+  let trendDirection: QuotaForecastReport['trendDirection'];
+  let status: QuotaForecastReport['status'];
+  let daysUntilFull: number | null;
+  let totalUsedBytes: number;
+  let remainingBytes: number;
+  let usedPercent: number;
 
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (hasValidGps(item)) {
-      withGpsCount++;
+  if (isWasmAccelActive()) {
+    const n = items.length;
+    const timestampsMs = new Float64Array(n);
+    const consumingBytesArr = new Float64Array(n);
+    const flags = new Uint8Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const item = items[i];
+      let fl = 0;
+      if (isVideoItem(item)) fl |= 1;
+      if (item.isOwned === false) fl |= 2;
+      if (item.isPartialUpload === true) fl |= 4;
+      if (hasValidGps(item)) fl |= 8;
+      flags[i] = fl;
+      consumingBytesArr[i] = getConsumingBytes(item);
+      timestampsMs[i] = typeof item.timestamp === 'number' ? item.timestamp : Number.NaN;
     }
-    if (item.isPartialUpload === true) {
-      partialUploadCount++;
+
+    const flat = computeQuotaBurnFlat(
+      timestampsMs,
+      consumingBytesArr,
+      flags,
+      monthBounds,
+      totalAvailableBytes,
+      totalUsedOverride
+    );
+
+    totalConsumingBytes = flat[0];
+    minConsumingTs = Number.isNaN(flat[1]) ? null : flat[1];
+    maxConsumingTs = Number.isNaN(flat[2]) ? null : flat[2];
+    withGpsCount = flat[3];
+    partialUploadCount = flat[4];
+    nonOwnedConsumingBytes = flat[5];
+    monthlyBurnBytes = flat[6];
+    trendDirection = TREND_BY_CODE[flat[7] | 0] ?? 'insufficient-data';
+    status = STATUS_BY_CODE[flat[8] | 0] ?? 'no-data';
+    daysUntilFull = flat[9] < 0 ? null : flat[9];
+    totalUsedBytes = flat[10];
+    remainingBytes = flat[11];
+    usedPercent = flat[12];
+
+    for (let b = 0; b < monthsWindow; b++) {
+      const base = 14 + b * 4;
+      const point = monthlySeries[b];
+      point.bytes = flat[base];
+      point.itemCount = flat[base + 1];
+      point.videoBytes = flat[base + 2];
+      point.photoBytes = flat[base + 3];
     }
+  } else {
+    // Optimized pure-TS zero-Date-allocation pass with binary-searched UTC month bounds.
+    const winStart = monthBounds[0];
+    const winEnd = monthBounds[monthsWindow];
 
-    const bytes = getConsumingBytes(item);
-    if (bytes <= 0) continue;
-
-    totalConsumingBytes += bytes;
-    if (item.isOwned === false) {
-      nonOwnedConsumingBytes += bytes;
-    }
-
-    if (isValidDateMs(item.timestamp)) {
-      if (minConsumingTs === null || item.timestamp < minConsumingTs) {
-        minConsumingTs = item.timestamp;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (hasValidGps(item)) {
+        withGpsCount++;
       }
-      if (maxConsumingTs === null || item.timestamp > maxConsumingTs) {
-        maxConsumingTs = item.timestamp;
+      if (item.isPartialUpload === true) {
+        partialUploadCount++;
       }
 
-      const monthKey = timestampToUtcYearMonth(item.timestamp);
-      const bucket = bucketByMonth.get(monthKey);
-      if (bucket) {
-        bucket.bytes += bytes;
-        bucket.itemCount += 1;
-        if (isVideoItem(item)) {
-          bucket.videoBytes += bytes;
-        } else {
-          bucket.photoBytes += bytes;
+      const bytes = getConsumingBytes(item);
+      if (bytes <= 0) continue;
+
+      totalConsumingBytes += bytes;
+      if (item.isOwned === false) {
+        nonOwnedConsumingBytes += bytes;
+      }
+
+      const ts = item.timestamp;
+      if (isValidDateMs(ts)) {
+        if (minConsumingTs === null || ts < minConsumingTs) {
+          minConsumingTs = ts;
+        }
+        if (maxConsumingTs === null || ts > maxConsumingTs) {
+          maxConsumingTs = ts;
+        }
+
+        if (ts >= winStart && ts < winEnd) {
+          const bIdx = findMonthBucketIndex(monthBounds, monthsWindow, ts);
+          if (bIdx >= 0) {
+            const bucket = monthlySeries[bIdx];
+            bucket.bytes += bytes;
+            bucket.itemCount += 1;
+            if (isVideoItem(item)) {
+              bucket.videoBytes += bytes;
+            } else {
+              bucket.photoBytes += bytes;
+            }
+          }
         }
       }
     }
-  }
 
-  // 3. Burn-rate & trend calculation over last 6 months.
-  const recentWindow = monthlySeries.slice(-6);
-  const recent3 = recentWindow.slice(-3);
-  const prior3 = recentWindow.slice(0, Math.max(0, recentWindow.length - 3));
+    const recentStart = Math.max(0, monthsWindow - 6);
+    const recentLen = monthsWindow - recentStart;
+    const priorLen = Math.max(0, recentLen - 3);
+    const recent3Len = recentLen - priorLen;
 
-  let recent3Total = 0;
-  for (let i = 0; i < recent3.length; i++) {
-    recent3Total += recent3[i].bytes;
-  }
-  let prior3Total = 0;
-  for (let i = 0; i < prior3.length; i++) {
-    prior3Total += prior3[i].bytes;
-  }
-
-  const activeRecentMonths = recentWindow.filter((point) => point.bytes > 0);
-  const recent3Avg = recent3.length > 0 ? recent3Total / recent3.length : 0;
-  const prior3Avg = prior3.length > 0 ? prior3Total / prior3.length : 0;
-
-  let monthlyBurnBytes = 0;
-  if (activeRecentMonths.length === 0) {
-    monthlyBurnBytes = 0;
-  } else if (recent3Total > 0 && prior3Total > 0) {
-    monthlyBurnBytes = Math.round(recent3Avg * 0.6 + prior3Avg * 0.4);
-  } else {
-    let activeSum = 0;
-    for (let i = 0; i < activeRecentMonths.length; i++) {
-      activeSum += activeRecentMonths[i].bytes;
+    let prior3Total = 0;
+    for (let i = recentStart; i < recentStart + priorLen; i++) {
+      prior3Total += monthlySeries[i].bytes;
     }
-    monthlyBurnBytes = Math.round(activeSum / activeRecentMonths.length);
+    let recent3Total = 0;
+    for (let i = recentStart + priorLen; i < monthsWindow; i++) {
+      recent3Total += monthlySeries[i].bytes;
+    }
+
+    let activeCount = 0;
+    let activeSum = 0;
+    for (let i = recentStart; i < monthsWindow; i++) {
+      const b = monthlySeries[i].bytes;
+      if (b > 0) {
+        activeCount++;
+        activeSum += b;
+      }
+    }
+
+    const recent3Avg = recent3Len > 0 ? recent3Total / recent3Len : 0;
+    const prior3Avg = priorLen > 0 ? prior3Total / priorLen : 0;
+
+    if (activeCount === 0) {
+      monthlyBurnBytes = 0;
+    } else if (recent3Total > 0 && prior3Total > 0) {
+      monthlyBurnBytes = Math.round(recent3Avg * 0.6 + prior3Avg * 0.4);
+    } else {
+      monthlyBurnBytes = Math.round(activeSum / activeCount);
+    }
+
+    if (activeCount < 2) {
+      trendDirection = 'insufficient-data';
+    } else if (prior3Avg === 0) {
+      trendDirection = recent3Avg > 0 ? 'accelerating' : 'steady';
+    } else {
+      const scaledRecent = recent3Total * priorLen * 100;
+      const scaledPrior = prior3Total * recent3Len;
+      if (scaledRecent > scaledPrior * 115) {
+        trendDirection = 'accelerating';
+      } else if (scaledRecent < scaledPrior * 85) {
+        trendDirection = 'decelerating';
+      } else {
+        trendDirection = 'steady';
+      }
+    }
+
+    totalUsedBytes = totalUsedOverride >= 0 ? totalUsedOverride : totalConsumingBytes;
+    remainingBytes = Math.max(0, totalAvailableBytes - totalUsedBytes);
+    usedPercent =
+      totalAvailableBytes > 0
+        ? Math.min(100, Math.max(0, (totalUsedBytes / totalAvailableBytes) * 100))
+        : 0;
+
+    if (totalAvailableBytes <= 0) {
+      status = 'no-data';
+      daysUntilFull = null;
+    } else if (remainingBytes <= 0) {
+      status = 'full';
+      daysUntilFull = 0;
+    } else if (monthlyBurnBytes <= 0) {
+      status = 'healthy';
+      daysUntilFull = null;
+    } else {
+      daysUntilFull = Math.max(
+        1,
+        Math.round((remainingBytes / monthlyBurnBytes) * DAYS_PER_MONTH)
+      );
+      status =
+        daysUntilFull <= 90 || usedPercent >= 90
+          ? 'critical'
+          : daysUntilFull <= 270 || usedPercent >= 75
+            ? 'warning'
+            : 'healthy';
+    }
   }
 
   let allTimeMonthlyBytes = 0;
@@ -286,81 +442,14 @@ export function forecastStorageQuota(
     }
   }
 
-  let trendDirection: QuotaForecastReport['trendDirection'];
-  if (activeRecentMonths.length < 2) {
-    trendDirection = 'insufficient-data';
-  } else if (prior3Avg === 0) {
-    trendDirection = recent3Avg > 0 ? 'accelerating' : 'steady';
-  } else {
-    // Compare using exact scaled totals to avoid IEEE 754 drift (e.g., 100 * 1.15 === 114.99999999999999).
-    const scaledRecent = recent3Total * prior3.length * 100;
-    const scaledPrior = prior3Total * recent3.length;
-    if (scaledRecent > scaledPrior * 115) {
-      trendDirection = 'accelerating';
-    } else if (scaledRecent < scaledPrior * 85) {
-      trendDirection = 'decelerating';
-    } else {
-      trendDirection = 'steady';
-    }
-  }
-
-  // 4. Fill-date projection & quota status.
-  const totalAvailableBytes =
-    typeof quota?.totalAvailable === 'number' &&
-    Number.isFinite(quota.totalAvailable) &&
-    quota.totalAvailable > 0
-      ? quota.totalAvailable
-      : 0;
-
-  const totalUsedBytes =
-    typeof quota?.totalUsed === 'number' &&
-    Number.isFinite(quota.totalUsed) &&
-    quota.totalUsed >= 0
-      ? quota.totalUsed
-      : typeof quota?.usedByGPhotos === 'number' &&
-          Number.isFinite(quota.usedByGPhotos) &&
-          quota.usedByGPhotos >= 0
-        ? quota.usedByGPhotos
-        : totalConsumingBytes;
-
-  const remainingBytes = Math.max(0, totalAvailableBytes - totalUsedBytes);
-  const usedPercent =
-    totalAvailableBytes > 0
-      ? Math.min(100, Math.max(0, (totalUsedBytes / totalAvailableBytes) * 100))
-      : 0;
-
-  let status: QuotaForecastReport['status'];
-  let daysUntilFull: number | null;
-  let projectedFillDate: string | null;
-
-  if (totalAvailableBytes <= 0) {
-    status = 'no-data';
-    daysUntilFull = null;
-    projectedFillDate = null;
-  } else if (remainingBytes <= 0) {
-    status = 'full';
-    daysUntilFull = 0;
+  let projectedFillDate: string | null = null;
+  if (status === 'full') {
     projectedFillDate = new Date(nowMs).toISOString().slice(0, 10);
-  } else if (monthlyBurnBytes <= 0) {
-    status = 'healthy';
-    daysUntilFull = null;
-    projectedFillDate = null;
-  } else {
-    daysUntilFull = Math.max(
-      1,
-      Math.round((remainingBytes / monthlyBurnBytes) * DAYS_PER_MONTH)
-    );
+  } else if (daysUntilFull !== null) {
     const projectedMs = nowMs + daysUntilFull * MS_PER_DAY;
     projectedFillDate = isValidDateMs(projectedMs)
       ? new Date(projectedMs).toISOString().slice(0, 10)
       : null;
-
-    status =
-      daysUntilFull <= 90 || usedPercent >= 90
-        ? 'critical'
-        : daysUntilFull <= 270 || usedPercent >= 75
-          ? 'warning'
-          : 'healthy';
   }
 
   // 5. Dynamic Recipe Recommendations (synchronous fast pass; skips visual pixel-hash recipes).
@@ -393,10 +482,13 @@ export function forecastStorageQuota(
       matchedCount = exactDupCount;
       reclaimableBytes = exactDupReclaimBytes;
     } else {
-      const matched = filterMediaSinglePass(mutableItems, recipe.filter);
-      matchedCount = matched.length;
-      for (let j = 0; j < matched.length; j++) {
-        reclaimableBytes += getConsumingBytes(matched[j]);
+      const predicate = compileFilterPredicate(recipe.filter);
+      for (let j = 0; j < mutableItems.length; j++) {
+        const item = mutableItems[j];
+        if (predicate(item)) {
+          matchedCount++;
+          reclaimableBytes += getConsumingBytes(item);
+        }
       }
     }
 

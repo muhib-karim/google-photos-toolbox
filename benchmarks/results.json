@@ -1,38 +1,38 @@
 {
-  "generatedAt": "2026-12-07T15:31:44.156Z",
+  "generatedAt": "2026-12-15T14:15:57.625Z",
   "environment": {
-    "node": "v24.22.1",
+    "node": "v22.23.5",
     "platform": "linux",
-    "arch": "arm64",
-    "cpuModel": "unknown",
-    "cpuCount": 0
+    "arch": "x64",
+    "cpuModel": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+    "cpuCount": 12
   },
   "benchmarks": [
     {
       "id": "repeat_filter_50k",
       "name": "Repeat Filtered Query (50,000 items, 9 filters)",
-      "gptkValue": 8340.33,
-      "gptbValue": 2.51,
+      "gptkValue": 8348.71,
+      "gptbValue": 3.8,
       "unit": "ms",
-      "speedup": 3327.1,
+      "speedup": 2195.9,
       "note": "GPTK re-fetches 104 RPC waves @ 80ms RTT (8320ms) + filter; GPTB queries local IndexedDB index in RAM"
     },
     {
       "id": "cpu_filter_50k",
       "name": "Pure CPU Multi-Filter (50,000 items, 9 filters)",
-      "gptkValue": 20.33,
-      "gptbValue": 2.51,
+      "gptkValue": 28.71,
+      "gptbValue": 3.8,
       "unit": "ms",
-      "speedup": 8.1,
+      "speedup": 7.6,
       "note": "Exact parity (1384 matched); zero intermediate array allocations"
     },
     {
       "id": "mih_similarity_10k",
       "name": "64-bit dHash Similarity Clustering (10,000 images, 0.95 threshold)",
-      "gptkValue": 198.54,
-      "gptbValue": 15.51,
+      "gptkValue": 255.98,
+      "gptbValue": 25.57,
       "unit": "ms",
-      "speedup": 12.8,
+      "speedup": 10,
       "note": "Exact parity (400 clusters); Uint32Array pigeonhole MIH vs O(n^2) scan"
     },
     {
@@ -56,10 +56,10 @@
     {
       "id": "ring_log_10k",
       "name": "UI Log Throughput (10,000 entries)",
-      "gptkValue": 709.26,
-      "gptbValue": 4.08,
+      "gptkValue": 823.86,
+      "gptbValue": 3.89,
       "unit": "ms",
-      "speedup": 173.8,
+      "speedup": 211.7,
       "note": "Capped 500 retained entries (rAF coalesced) vs 10000 unbounded DOM nodes"
     }
   ]

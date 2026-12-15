@@ -69,10 +69,34 @@ function normalizeTimezoneSeconds(rawOffset: number | undefined): number {
   return clamped === 0 ? 0 : clamped;
 }
 
-function itemInMembershipSet(item: MediaItem, members: ReadonlySet<string>): boolean {
-  if (item.mediaKey && members.has(item.mediaKey)) return true;
-  if (item.dedupKey && members.has(item.dedupKey)) return true;
-  return false;
+interface InvertedAlbumMembership {
+  albumKeys: string[];
+  itemKeyToAlbumIndices: Map<string, number[]>;
+}
+
+function buildInvertedAlbumMembership(
+  albumMembership: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): InvertedAlbumMembership | null {
+  if (!albumMembership || albumMembership.size === 0) return null;
+
+  const albumKeys: string[] = [];
+  const itemKeyToAlbumIndices = new Map<string, number[]>();
+
+  for (const [albumKey, members] of albumMembership.entries()) {
+    if (!members || members.size === 0) continue;
+    const albumIdx = albumKeys.length;
+    albumKeys.push(albumKey);
+    for (const memberKey of members) {
+      let list = itemKeyToAlbumIndices.get(memberKey);
+      if (!list) {
+        list = [];
+        itemKeyToAlbumIndices.set(memberKey, list);
+      }
+      list.push(albumIdx);
+    }
+  }
+
+  return albumKeys.length > 0 ? { albumKeys, itemKeyToAlbumIndices } : null;
 }
 
 function planMergedDescription(
@@ -144,6 +168,12 @@ export function planDuplicateMerge(
     }
   }
 
+  // Build inverted index ONCE to avoid O(clusters * albums * losers) nested scans.
+  const invertedAlbums = allowUnionAlbums ? buildInvertedAlbumMembership(albumMembership) : null;
+  const albumCount = invertedAlbums ? invertedAlbums.albumKeys.length : 0;
+  const winnerAlbumStamp = albumCount > 0 ? new Int32Array(albumCount) : null;
+  const loserAlbumStamp = albumCount > 0 ? new Int32Array(albumCount) : null;
+
   const plannedClusters: DuplicateClusterMergePlan[] = [];
   let totalLosers = 0;
   let totalReclaimableBytes = 0;
@@ -195,21 +225,66 @@ export function planDuplicateMerge(
       notes.push('Promote winner to Favorite (inherited from duplicate)');
     }
 
-    // 3. Album Membership Union
+    // 3. Album Membership Union (O(avg_albums_per_item) via prebuilt inverted index)
     const missingAlbumKeys: string[] = [];
     const missingAlbumTitles: string[] = [];
     const missingAlbumIsShared: boolean[] = [];
     const hasAlbumCatalog = albumSharedByKey.size > 0;
-    if (allowUnionAlbums && albumMembership && albumMembership.size > 0) {
-      for (const [albumKey, members] of albumMembership.entries()) {
-        if (!members || members.size === 0) continue;
-        if (itemInMembershipSet(winner, members)) continue;
-        if (losers.some((loser) => itemInMembershipSet(loser, members))) {
-          missingAlbumKeys.push(albumKey);
-          missingAlbumTitles.push(albumTitleByKey.get(albumKey) ?? albumKey);
-          if (hasAlbumCatalog) {
-            missingAlbumIsShared.push(albumSharedByKey.get(albumKey) === true);
+    if (invertedAlbums && winnerAlbumStamp && loserAlbumStamp) {
+      const stamp = i + 1;
+      const { albumKeys, itemKeyToAlbumIndices } = invertedAlbums;
+
+      if (winner.mediaKey) {
+        const wIndices = itemKeyToAlbumIndices.get(winner.mediaKey);
+        if (wIndices) {
+          for (let k = 0; k < wIndices.length; k++) winnerAlbumStamp[wIndices[k]] = stamp;
+        }
+      }
+      if (winner.dedupKey) {
+        const wIndices = itemKeyToAlbumIndices.get(winner.dedupKey);
+        if (wIndices) {
+          for (let k = 0; k < wIndices.length; k++) winnerAlbumStamp[wIndices[k]] = stamp;
+        }
+      }
+
+      const foundIndices: number[] = [];
+      for (let j = 0; j < losers.length; j++) {
+        const loser = losers[j];
+        if (loser.mediaKey) {
+          const lIndices = itemKeyToAlbumIndices.get(loser.mediaKey);
+          if (lIndices) {
+            for (let k = 0; k < lIndices.length; k++) {
+              const aIdx = lIndices[k];
+              if (winnerAlbumStamp[aIdx] !== stamp && loserAlbumStamp[aIdx] !== stamp) {
+                loserAlbumStamp[aIdx] = stamp;
+                foundIndices.push(aIdx);
+              }
+            }
           }
+        }
+        if (loser.dedupKey) {
+          const lIndices = itemKeyToAlbumIndices.get(loser.dedupKey);
+          if (lIndices) {
+            for (let k = 0; k < lIndices.length; k++) {
+              const aIdx = lIndices[k];
+              if (winnerAlbumStamp[aIdx] !== stamp && loserAlbumStamp[aIdx] !== stamp) {
+                loserAlbumStamp[aIdx] = stamp;
+                foundIndices.push(aIdx);
+              }
+            }
+          }
+        }
+      }
+
+      if (foundIndices.length > 1) {
+        foundIndices.sort((a, b) => a - b);
+      }
+      for (let k = 0; k < foundIndices.length; k++) {
+        const albumKey = albumKeys[foundIndices[k]];
+        missingAlbumKeys.push(albumKey);
+        missingAlbumTitles.push(albumTitleByKey.get(albumKey) ?? albumKey);
+        if (hasAlbumCatalog) {
+          missingAlbumIsShared.push(albumSharedByKey.get(albumKey) === true);
         }
       }
       if (missingAlbumKeys.length > 0) {

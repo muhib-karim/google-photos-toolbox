@@ -104,6 +104,7 @@ export class LibraryIndexStore {
   private initialized = false;
   private initPromise: Promise<void> | null = null;
   private idbMediaCache: MediaItem[] | null = null;
+  private mediaCacheGen = 0;
 
   // In-memory fallback stores (keyed by `${account}::${key}`)
   private readonly memMedia = new Map<string, MediaItem>();
@@ -139,6 +140,11 @@ export class LibraryIndexStore {
     try {
       await fn(tx.objectStore(storeName));
     } catch (err) {
+      try {
+        tx.abort();
+      } catch {
+        // Ignore abort error if transaction already inactive
+      }
       done.catch(() => undefined);
       throw err;
     }
@@ -235,16 +241,24 @@ export class LibraryIndexStore {
             }
             return;
           }
+          const invalidateConnection = (): void => {
+            if (this.db === opened) {
+              this.db = null;
+              this.activeBackend = 'memory';
+              this.idbMediaCache = null;
+              this.mediaCacheGen++;
+            }
+          };
           opened.onversionchange = () => {
             try {
               opened.close();
             } catch {
               // Ignore close failure
             }
-            if (this.db === opened) {
-              this.db = null;
-              this.activeBackend = 'memory';
-            }
+            invalidateConnection();
+          };
+          opened.onclose = () => {
+            invalidateConnection();
           };
           finish(opened);
         };
@@ -276,6 +290,7 @@ export class LibraryIndexStore {
   async putMediaBatch(items: MediaItem[]): Promise<void> {
     if (items.length === 0) return;
     await this.ensureInit();
+    this.mediaCacheGen++;
     this.idbMediaCache = null;
 
     if (this.useIdb) {
@@ -295,8 +310,13 @@ export class LibraryIndexStore {
     await this.ensureInit();
     if (this.useIdb) {
       if (this.idbMediaCache === null) {
+        const gen = this.mediaCacheGen;
         const records = await this.idbGetAllByAccount<MediaRecord>(STORE_MEDIA);
-        this.idbMediaCache = records.map((r) => r.item);
+        const items = records.map((r) => r.item);
+        if (gen === this.mediaCacheGen && this.useIdb) {
+          this.idbMediaCache = items;
+        }
+        return [...items];
       }
       return [...this.idbMediaCache];
     }
@@ -306,6 +326,7 @@ export class LibraryIndexStore {
   async deleteMediaKeys(mediaKeys: string[]): Promise<void> {
     if (mediaKeys.length === 0) return;
     await this.ensureInit();
+    this.mediaCacheGen++;
     this.idbMediaCache = null;
 
     if (this.useIdb) {
@@ -493,6 +514,7 @@ export class LibraryIndexStore {
     let lastDeltaSyncAt: number | null = null;
 
     if (this.useIdb) {
+      const gen = this.mediaCacheGen;
       const tx = this.db!.transaction(
         [STORE_MEDIA, STORE_ALBUMS, STORE_HASHES, STORE_META],
         'readonly'
@@ -517,7 +539,9 @@ export class LibraryIndexStore {
       ]);
 
       mediaItems = mediaRecords.map((r) => r.item);
-      this.idbMediaCache = mediaItems;
+      if (gen === this.mediaCacheGen && this.useIdb) {
+        this.idbMediaCache = mediaItems;
+      }
       albumCount = albumsCnt;
       hashCount = hashesCnt;
       lastFullSyncAt = typeof fullSyncRec?.value === 'number' ? fullSyncRec.value : null;
@@ -566,21 +590,34 @@ export class LibraryIndexStore {
 
   async clearAccount(): Promise<void> {
     await this.ensureInit();
+    this.mediaCacheGen++;
     this.idbMediaCache = null;
 
     if (this.useIdb) {
       const tx = this.db!.transaction([...ALL_STORES], 'readwrite');
+      // Register transaction listeners BEFORE awaiting requests to prevent completion/abort hang races.
+      const done = txDone(tx);
       const accountRange = IDBKeyRange.only(this.account);
 
-      await Promise.all(
-        ALL_STORES.map(async (storeName) => {
-          const store = tx.objectStore(storeName);
-          const keys = await idbRequestToPromise(store.index(ACCOUNT_INDEX).getAllKeys(accountRange));
-          for (const key of keys) store.delete(key);
-        })
-      );
+      try {
+        await Promise.all(
+          ALL_STORES.map(async (storeName) => {
+            const store = tx.objectStore(storeName);
+            const keys = await idbRequestToPromise(store.index(ACCOUNT_INDEX).getAllKeys(accountRange));
+            for (const key of keys) store.delete(key);
+          })
+        );
+      } catch (err) {
+        try {
+          tx.abort();
+        } catch {
+          // Ignore abort error if transaction already inactive
+        }
+        done.catch(() => undefined);
+        throw err;
+      }
 
-      await txDone(tx);
+      await done;
       return;
     }
 
@@ -602,6 +639,7 @@ export class LibraryIndexStore {
     }
     this.initialized = false;
     this.initPromise = null;
+    this.mediaCacheGen++;
     this.idbMediaCache = null;
   }
 }

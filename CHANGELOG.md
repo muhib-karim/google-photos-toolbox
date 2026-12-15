@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+### Added — Optional Rust/WASM Compute Accelerator (`rust/gptb-wasm`)
+- **`rust/gptb-wasm` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, `wasm-opt -O3`, 80.9 KB `.wasm`)**:
+  - `cluster_mih_u32`: Hardware `i32.popcnt` Pigeonhole Multi-Index Hashing + size-tracked Union-Find (**3.79× faster** on 20k 64-bit dHashes vs JS MIH: `15.89 ms → 4.19 ms`).
+  - `cluster_exact_duplicates_flat` & `hash_canonical_keys`: Zero-allocation byte-slice canonical hashing (avalanched 64-bit FxHash + FNV-1a/fmix64) + DSU (**2.90× faster** on 100k items: `162.97 ms → 56.26 ms`).
+  - `normalize_and_bucket_geo`, `spatial_bucket_counts`, & `filter_geo_bbox`: Batch E7 fixed-point GPS normalization, spatial grid bucketing, and antimeridian-safe bounding-box filtering (**2.19× faster** vs legacy / **3.93× faster** vs sorted pure-TS on 100k coords: `26.65 ms → 12.18 ms`).
+  - `reconcile_takeout_fuzzy`: Contiguous lowercase arena + linear-time localized `-edited` suffix stripping across all 23 locales + timestamp disambiguation (**1.35× faster** end-to-end on 50k entries: `201.95 ms → 149.32 ms`).
+  - `forecast_quota_burn_flat`: Single-pass 100k UTC monthly burn-rate bucketing, 6-month trend, and runway calculation (**11.47× faster** vs v2.0.1: `36.76 ms → 3.20 ms`).
+- **CSP/Trusted-Types-Safe Optional Loader (`src/engine/wasm-accel.ts`)**: Zero `eval`, zero `new Function`, zero Node built-in imports, with 100% bit-for-bit parity pure-TS fallback verified across **228/228 Vitest tests (14 suites)** in both modes + **6/6 Rust unit tests** (`cargo clippy --all-targets -- -D warnings` clean) and reproducible benchmark (`benchmarks/bench_rust_accel.mjs`).
+
+### Fixed & Optimized — Deep Ponytail Audit
+- **Eliminated O(C × A × L) Nested Album Scan (`src/engine/duplicate-merger.ts`)**: Replaced per-cluster iteration over `albumMembership` with a prebuilt inverted index + reusable stamped `Int32Array` masks preserving exact insertion order (**7.09× faster** on 5k clusters × 200 albums: `163.71 ms → 23.08 ms`).
+- **Eliminated Singleton Allocation Storm in DSU (`src/engine/similarity.ts`)**: Tracked component sizes in `Uint32Array` so `collectDsuClusters` skips singletons completely and cached per-item MIH bit slices to avoid duplicate extraction.
+- **Eliminated Per-Item `new Date()` & Intermediate Array Churn (`src/engine/quota-forecast.ts`, `src/engine/takeout-reconciler.ts`, `src/engine/date-parser.ts`, `src/engine/filters.ts`)**: Replaced 100k `new Date()`/string-key bucket lookups with precomputed `Float64Array` UTC month bounds + binary search (**5.18× faster** in pure TS), zero-alloc recipe counting, zero-alloc leap-year calendar validation, slice-based RFC 4180 CSV parsing, and zero-tuple-alloc hot geo predicate checks.
+- **Single-Pass Migration Manifest Preflight (`src/engine/migration-bridge.ts`)**: Eliminated duplicate full-library scan, duplicate `buildAlbumIndex`, and duplicate `collectItemAlbumKeys` inside `buildImmichManifest`.
+- **Hardened CSV Formula Injection Guards (`src/engine/migration-bridge.ts`, `src/engine/shared-audit.ts`)**: Neutralized leading newlines (`\n`) and invisible Unicode zero-width/BOM prefixes (`\u200B-\u200D\uFEFF`) preceding spreadsheet formula triggers (`=`, `+`, `-`, `@`).
+- **Fixed IndexedDB Concurrency Races (`src/storage/idb-index.ts`)**: Added monotonic `mediaCacheGen` guards preventing stale `getAllMedia()` / `getStats()` reads from overwriting the cache after concurrent writes; registered `txDone(tx)` before `await Promise.all(...)` in `clearAccount()` to eliminate transaction completion hang races; added explicit `tx.abort()` on write errors and `onclose` connection invalidation.
+
+---
+
 ## [2.0.1] - 2026-12-08
 
 ### Fixed — Live `photos.google.com` Production Audit Hardening

@@ -43,6 +43,26 @@ export {
 // Engine: filters, date parser, similarity, recipes, executor, date restorer, core
 export { normalizeGeoCoordinates } from './engine/geo';
 export {
+  clusterExactDuplicateIndicesWasm,
+  clusterMihIndicesWasm,
+  computeQuotaBurnFlat,
+  computeSpatialBucketHistogram,
+  filterGeoBoundingBoxBatch,
+  getAccelBackendName,
+  getWasmBackend,
+  hashCanonicalKeysBatch,
+  isWasmAccelActive,
+  normalizeAndBucketGeoBatch,
+  packUtf8Strings,
+  reconcileTakeoutFilenameWasm,
+  registerWasmBackend,
+  unpackPackedClusters,
+  type GptbWasmBackend,
+  type PackedUtf8Buffer,
+  type SpatialBucketEntry,
+  type SpatialBucketHistogram,
+} from './engine/wasm-accel';
+export {
   compileFilterPredicate,
   filterMediaSinglePass,
   needsExtendedInfo,

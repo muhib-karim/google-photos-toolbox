@@ -1,5 +1,10 @@
 import type { Filter, LogLevel, MediaItem, ProgressEvent, SimilarityCluster } from '../types';
 import type { LibraryIndexStore } from '../storage/idb-index';
+import {
+  clusterExactDuplicateIndicesWasm,
+  clusterMihIndicesWasm,
+  unpackPackedClusters,
+} from './wasm-accel';
 
 const DEFAULT_SIMILARITY_THRESHOLD = 0.95;
 const DEFAULT_IMAGE_HEIGHT = 16;
@@ -245,13 +250,14 @@ function getReclaimableItemBytes(item: MediaItem): number {
   return 0;
 }
 
-function initDsu(n: number): { parent: Int32Array; rank: Uint8Array } {
+function initDsu(n: number): { parent: Int32Array; size: Uint32Array } {
   const parent = new Int32Array(n);
-  const rank = new Uint8Array(n);
+  const size = new Uint32Array(n);
   for (let i = 0; i < n; i++) {
     parent[i] = i;
+    size[i] = 1;
   }
-  return { parent, rank };
+  return { parent, size };
 }
 
 function dsuFind(parent: Int32Array, x: number): number {
@@ -268,17 +274,16 @@ function dsuFind(parent: Int32Array, x: number): number {
   return root;
 }
 
-function dsuUnion(parent: Int32Array, rank: Uint8Array, a: number, b: number): void {
+function dsuUnion(parent: Int32Array, size: Uint32Array, a: number, b: number): void {
   const ra = dsuFind(parent, a);
   const rb = dsuFind(parent, b);
   if (ra === rb) return;
-  if (rank[ra] < rank[rb]) {
+  if (size[ra] < size[rb]) {
     parent[ra] = rb;
-  } else if (rank[ra] > rank[rb]) {
-    parent[rb] = ra;
+    size[rb] += size[ra];
   } else {
     parent[rb] = ra;
-    rank[ra]++;
+    size[ra] += size[rb];
   }
 }
 
@@ -337,10 +342,16 @@ function buildClustersFromGroups(groups: MediaItem[][]): SimilarityCluster[] {
   return clusters;
 }
 
-function collectDsuClusters(items: MediaItem[], parent: Int32Array): SimilarityCluster[] {
+function collectDsuClusters(
+  items: MediaItem[],
+  parent: Int32Array,
+  size: Uint32Array
+): SimilarityCluster[] {
   const componentMap = new Map<number, MediaItem[]>();
   for (let i = 0; i < items.length; i++) {
     const root = dsuFind(parent, i);
+    // Skip singletons completely: avoids ~95k+ wasted Map entries & 1-element arrays on 100k libraries.
+    if (size[root] < 2) continue;
     let list = componentMap.get(root);
     if (!list) {
       list = [];
@@ -348,7 +359,22 @@ function collectDsuClusters(items: MediaItem[], parent: Int32Array): SimilarityC
     }
     list.push(items[i]);
   }
-  return buildClustersFromGroups(Array.from(componentMap.values()));
+  return componentMap.size > 0 ? buildClustersFromGroups(Array.from(componentMap.values())) : [];
+}
+
+function clustersFromPackedIndices(items: MediaItem[], flat: Int32Array): SimilarityCluster[] {
+  if (flat.length === 0) return [];
+  const indexGroups = unpackPackedClusters(flat);
+  const itemGroups = new Array<MediaItem[]>(indexGroups.length);
+  for (let g = 0; g < indexGroups.length; g++) {
+    const idxs = indexGroups[g];
+    const members = new Array<MediaItem>(idxs.length);
+    for (let k = 0; k < idxs.length; k++) {
+      members[k] = items[idxs[k]];
+    }
+    itemGroups[g] = members;
+  }
+  return buildClustersFromGroups(itemGroups);
 }
 
 function extractBitSlice(
@@ -446,10 +472,19 @@ export async function clusterByMultiIndexHashing(
     return buildClustersFromGroups([items]);
   }
 
+  // Optional Rust/WASM fast path (native i32.popcnt + flat Vec buckets)
+  if (isActive()) {
+    const wasmFlat = clusterMihIndicesWasm(packedWords, wordsPerHash, bits, maxDist);
+    if (wasmFlat !== null) {
+      options?.onProgress?.(n, n);
+      return clustersFromPackedIndices(items, wasmFlat);
+    }
+  }
+
   const tailBits = bits & 31;
   const lastWordMask = tailBits === 0 ? 0xffffffff : ((1 << tailBits) - 1) >>> 0;
 
-  const { parent, rank } = initDsu(n);
+  const { parent, size } = initDsu(n);
 
   const numTables = maxDist + 1;
   const baseBlockLen = Math.floor(bits / numTables);
@@ -526,7 +561,7 @@ export async function clusterByMultiIndexHashing(
           maxDist
         )
       ) {
-        dsuUnion(parent, rank, i, j);
+        dsuUnion(parent, size, i, j);
       }
     }
   };
@@ -546,6 +581,7 @@ export async function clusterByMultiIndexHashing(
     }
   } else {
     const checkedBy = new Int32Array(n).fill(-1);
+    const cachedKeys = new Uint32Array(tables.length);
 
     for (let i = 0; i < n; i++) {
       if ((i & 511) === 0) {
@@ -561,11 +597,12 @@ export async function clusterByMultiIndexHashing(
       const remaining = n - i - 1;
       if (remaining <= 0) break;
 
-      // Estimate per-item bucket hit fraction; fall back to direct scan if > 0.5
+      // Estimate per-item bucket hit fraction & cache bit slices to avoid duplicate extraction
       let estimatedHits = 0;
       for (let t = 0; t < tables.length; t++) {
         const tbl = tables[t];
         const key = extractBitSlice(packedWords, offI, tbl.startBit, tbl.bitLen);
+        cachedKeys[t] = key;
         const cnt = tbl.kind === 'array' ? tbl.counts[key] : (tbl.counts.get(key) ?? 0);
         if (cnt > 1) {
           estimatedHits += cnt - 1;
@@ -579,7 +616,7 @@ export async function clusterByMultiIndexHashing(
 
       for (let t = 0; t < tables.length; t++) {
         const tbl = tables[t];
-        const key = extractBitSlice(packedWords, offI, tbl.startBit, tbl.bitLen);
+        const key = cachedKeys[t];
         let j = tbl.kind === 'array' ? tbl.heads[key] : (tbl.heads.get(key) ?? -1);
 
         while (j !== -1) {
@@ -596,7 +633,7 @@ export async function clusterByMultiIndexHashing(
                   maxDist
                 )
               ) {
-                dsuUnion(parent, rank, i, j);
+                dsuUnion(parent, size, i, j);
               }
             }
           }
@@ -608,7 +645,7 @@ export async function clusterByMultiIndexHashing(
 
   options?.onProgress?.(n, n);
 
-  return collectDsuClusters(items, parent);
+  return collectDsuClusters(items, parent, size);
 }
 
 /**
@@ -619,7 +656,12 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
   const n = items.length;
   if (n < 2) return [];
 
-  const { parent, rank } = initDsu(n);
+  const wasmFlat = clusterExactDuplicateIndicesWasm(items);
+  if (wasmFlat !== null) {
+    return clustersFromPackedIndices(items, wasmFlat);
+  }
+
+  const { parent, size } = initDsu(n);
 
   const byDedupKey = new Map<string, number>();
   const bySignature = new Map<string, number>();
@@ -630,7 +672,7 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
     if (typeof item.dedupKey === 'string' && item.dedupKey.length > 0) {
       const firstIdx = byDedupKey.get(item.dedupKey);
       if (firstIdx !== undefined) {
-        dsuUnion(parent, rank, firstIdx, i);
+        dsuUnion(parent, size, firstIdx, i);
       } else {
         byDedupKey.set(item.dedupKey, i);
       }
@@ -646,14 +688,14 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
       const sig = `${item.fileName}\0${item.size}\0${item.resWidth ?? ''}\0${item.resHeight ?? ''}`;
       const firstIdx = bySignature.get(sig);
       if (firstIdx !== undefined) {
-        dsuUnion(parent, rank, firstIdx, i);
+        dsuUnion(parent, size, firstIdx, i);
       } else {
         bySignature.set(sig, i);
       }
     }
   }
 
-  return collectDsuClusters(items, parent);
+  return collectDsuClusters(items, parent, size);
 }
 
 function rasterizeToRgba(

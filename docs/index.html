@@ -1099,6 +1099,64 @@
               </table>
             </div>
 
+            <div class="table-wrap" style="margin-top: 20px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rust/WASM (<code>gptb-wasm</code>) &amp; Ponytail Audit (<code>pnpm bench:rust</code>)</th>
+                    <th>BEFORE (v2.0.1)</th>
+                    <th>Pure-TS AFTER</th>
+                    <th>Rust/WASM (80.9 KB)</th>
+                    <th>Speedup</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Exact Duplicate Clustering (100,000 items)</td>
+                    <td>162.97 ms</td>
+                    <td>143.06 ms</td>
+                    <td><strong>56.26 ms</strong></td>
+                    <td><strong>2.90×</strong></td>
+                  </tr>
+                  <tr>
+                    <td>64-bit dHash MIH Clustering (20,000 images @ 0.95)</td>
+                    <td>15.89 ms</td>
+                    <td>15.89 ms</td>
+                    <td><strong>4.19 ms</strong></td>
+                    <td><strong>3.79×</strong></td>
+                  </tr>
+                  <tr>
+                    <td>E7 GPS Normalization &amp; Spatial Bucketing (100k coords)</td>
+                    <td>26.65 ms</td>
+                    <td>47.90 ms (sorted)</td>
+                    <td><strong>12.18 ms</strong></td>
+                    <td><strong>2.19×</strong></td>
+                  </tr>
+                  <tr>
+                    <td>Takeout Fuzzy Reconcile (50k entries, 5 locales)</td>
+                    <td>201.95 ms</td>
+                    <td>201.95 ms</td>
+                    <td><strong>149.32 ms</strong></td>
+                    <td><strong>1.35×</strong></td>
+                  </tr>
+                  <tr>
+                    <td>Quota Burn-Rate Forecasting (100,000 items)</td>
+                    <td>36.76 ms</td>
+                    <td>7.09 ms</td>
+                    <td><strong>3.20 ms</strong></td>
+                    <td><strong>11.47×</strong></td>
+                  </tr>
+                  <tr>
+                    <td>Duplicate Merge Album Union (5k clusters × 200 albums)</td>
+                    <td>163.71 ms</td>
+                    <td><strong>23.08 ms</strong></td>
+                    <td>O(M + C·k) index</td>
+                    <td><strong>7.09×</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
             <div class="callout">
               <strong>Honest Engineering Note:</strong> Local-index queries, CPU filtering, MIH
               visual clustering, RingLog rendering, and HTTP multiplexing speedups are real and
@@ -1495,7 +1553,7 @@
               <div>
                 <strong>ISTQB Verified &amp; Production Documentation</strong>
                 <div style="color: var(--muted); font-size: 13px;">
-                  216/216 Vitest tests (13 suites) · 61/61 real browser E2E checks (live Google Photos dual CSP on Chromium + MV3, Firefox 135, WebKit 18.4) · 0 runtime dependencies
+                  228/228 Vitest tests (14 suites, Pure-TS + Rust/WASM parity) + 6/6 Rust tests · 61/61 real browser E2E checks (live Google Photos dual CSP on Chromium + MV3, Firefox 135, WebKit 18.4) · 0 runtime dependencies
                 </div>
               </div>
               <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest" target="_blank" rel="noopener">

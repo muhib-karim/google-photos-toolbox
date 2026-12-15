@@ -85,6 +85,15 @@ const FILENAME_PATTERNS: readonly DatePatternSpec[] = [
   },
 ];
 
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function daysInUtcMonth(year: number, month: number): number {
+  if (month === 2) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  }
+  return DAYS_IN_MONTH[month] ?? 0;
+}
+
 function isValidComponents(
   year: number,
   month: number,
@@ -96,7 +105,7 @@ function isValidComponents(
 ): boolean {
   if (year < MIN_YEAR || year > MAX_YEAR) return false;
   if (month < 1 || month > 12) return false;
-  if (day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return false;
+  if (day < 1 || day > daysInUtcMonth(year, month)) return false;
   if (hour < 0 || hour > 23) return false;
   if (minute < 0 || minute > 59) return false;
   if (second < 0 || second > 59) return false;

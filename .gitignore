@@ -5,3 +5,8 @@ coverage/
 .DS_Store
 .env
 .env.*
+rust/*/target/
+rust/*/pkg/
+rust/*/pkg-node/
+rust/*/pkg-web/
+rust/**/*.wasm

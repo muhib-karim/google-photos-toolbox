@@ -12,7 +12,8 @@ import type {
 import { normalizeGeoCoordinates } from './geo';
 
 const MAX_VALID_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-const FORMULA_INJECTION_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
+const FORMULA_INJECTION_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r', '\n']);
+const LEADING_WS_AND_ZW_RE = /^[\s\u200B-\u200D\uFEFF]+/;
 
 export interface ImmichManifestOptions {
   account?: string;
@@ -219,8 +220,11 @@ function collectItemAlbumKeys(item: MediaItem, albumIndex: AlbumIndex): Set<stri
   return keys;
 }
 
-function resolveItemAlbumTitles(item: MediaItem, albumIndex: AlbumIndex): string[] {
-  const albumKeys = collectItemAlbumKeys(item, albumIndex);
+function resolveItemAlbumTitlesFromKeys(
+  item: MediaItem,
+  albumKeys: ReadonlySet<string>,
+  albumIndex: AlbumIndex
+): string[] {
   const titles = new Set<string>();
 
   for (const key of albumKeys) {
@@ -239,6 +243,10 @@ function resolveItemAlbumTitles(item: MediaItem, albumIndex: AlbumIndex): string
   }
 
   return Array.from(titles).sort();
+}
+
+function resolveItemAlbumTitles(item: MediaItem, albumIndex: AlbumIndex): string[] {
+  return resolveItemAlbumTitlesFromKeys(item, collectItemAlbumKeys(item, albumIndex), albumIndex);
 }
 
 function hasItemAlbumLink(item: MediaItem, albumIndex: AlbumIndex): boolean {
@@ -263,11 +271,61 @@ function guardCsvFormula(value: string): string {
   if (FORMULA_INJECTION_PREFIXES.has(value[0])) {
     return `'${value}`;
   }
-  const trimmedStart = value.trimStart();
+  const trimmedStart = value.replace(LEADING_WS_AND_ZW_RE, '');
   if (trimmedStart.length > 0 && FORMULA_INJECTION_PREFIXES.has(trimmedStart[0])) {
     return `'${value}`;
   }
   return value;
+}
+
+function finalizePreflightReport(
+  totalItems: number,
+  enrichedCount: number,
+  withFileNameCount: number,
+  withDescriptionCount: number,
+  withGpsCount: number,
+  withAlbumLinkCount: number,
+  albumCount: number
+): MigrationPreflightReport {
+  const enrichedPercent =
+    totalItems === 0 ? 0 : Math.round((enrichedCount / totalItems) * 1000) / 10;
+
+  const warnings: string[] = [];
+  if (totalItems === 0) {
+    warnings.push('No media items available to export. Sync your library first.');
+  } else {
+    if (enrichedPercent < 50) {
+      warnings.push(
+        `Only ${enrichedPercent}% of items (${enrichedCount}/${totalItems}) are enriched. ` +
+          'Run EWgK9e Metadata Enrichment before exporting to include original filenames, file sizes, and full descriptions.'
+      );
+    }
+    const missingNames = totalItems - withFileNameCount;
+    if (missingNames > 0) {
+      warnings.push(
+        `${missingNames} item${missingNames === 1 ? '' : 's'} lack original filenames and will fall back to "<mediaKey>.bin".`
+      );
+    }
+  }
+
+  if (albumCount > 0 && withAlbumLinkCount === 0) {
+    warnings.push(
+      `Found ${albumCount} album${albumCount === 1 ? '' : 's'}, but 0 items have album links. ` +
+        'Include an album membership scan before exporting to preserve album assignments.'
+    );
+  }
+
+  return {
+    totalItems,
+    enrichedCount,
+    enrichedPercent,
+    withFileNameCount,
+    withDescriptionCount,
+    withGpsCount,
+    withAlbumLinkCount,
+    albumCount,
+    warnings,
+  };
 }
 
 function escapeCsvCell(value: unknown, isUntrustedText = false): string {
@@ -317,45 +375,15 @@ export function buildMigrationPreflight(
     if (hasItemAlbumLink(item, albumIndex)) withAlbumLinkCount++;
   }
 
-  const enrichedPercent =
-    totalItems === 0 ? 0 : Math.round((enrichedCount / totalItems) * 1000) / 10;
-
-  const warnings: string[] = [];
-  if (totalItems === 0) {
-    warnings.push('No media items available to export. Sync your library first.');
-  } else {
-    if (enrichedPercent < 50) {
-      warnings.push(
-        `Only ${enrichedPercent}% of items (${enrichedCount}/${totalItems}) are enriched. ` +
-          'Run EWgK9e Metadata Enrichment before exporting to include original filenames, file sizes, and full descriptions.'
-      );
-    }
-    const missingNames = totalItems - withFileNameCount;
-    if (missingNames > 0) {
-      warnings.push(
-        `${missingNames} item${missingNames === 1 ? '' : 's'} lack original filenames and will fall back to "<mediaKey>.bin".`
-      );
-    }
-  }
-
-  if (albums.length > 0 && withAlbumLinkCount === 0) {
-    warnings.push(
-      `Found ${albums.length} album${albums.length === 1 ? '' : 's'}, but 0 items have album links. ` +
-        'Include an album membership scan before exporting to preserve album assignments.'
-    );
-  }
-
-  return {
+  return finalizePreflightReport(
     totalItems,
     enrichedCount,
-    enrichedPercent,
     withFileNameCount,
     withDescriptionCount,
     withGpsCount,
     withAlbumLinkCount,
-    albumCount: albums.length,
-    warnings,
-  };
+    albums.length
+  );
 }
 
 /**
@@ -370,8 +398,8 @@ export function buildImmichManifest(
 ): ImmichMigrationManifest {
   const exportedAt = options.exportedAt ?? new Date().toISOString();
   const account = stripControlChars(options.account ?? '', true).trim() || 'unknown';
+  // Build album index & preflight stats in a SINGLE O(n) pass (zero duplicate library scan).
   const albumIndex = buildAlbumIndex(albums, options.albumMembership);
-  const stats = buildMigrationPreflight(items, albums, options.albumMembership);
 
   const albumMediaKeysMap = new Map<string, string[]>();
   const albumFilenamesMap = new Map<string, Set<string>>();
@@ -380,16 +408,41 @@ export function buildImmichManifest(
     albumFilenamesMap.set(albums[i].mediaKey, new Set<string>());
   }
 
+  let enrichedCount = 0;
+  let withFileNameCount = 0;
+  let withDescriptionCount = 0;
+  let withGpsCount = 0;
+  let withAlbumLinkCount = 0;
+
   const assets: MigrationAssetRecord[] = new Array(items.length);
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    const hasFileName = typeof item.fileName === 'string' && item.fileName.trim().length > 0;
+    const isEnriched =
+      (typeof item.enrichedAt === 'number' && item.enrichedAt > 0) ||
+      hasFileName ||
+      item.size != null;
+    if (isEnriched) enrichedCount++;
+    if (hasFileName) withFileNameCount++;
+
     const fileName = resolveFileName(item);
+    const description = resolveDescription(item);
+    if (description.length > 0) withDescriptionCount++;
+
     const timestampMs = toValidTimestampMs(item.timestamp);
     const creationMs = toValidTimestampMs(item.creationTimestamp);
     const coords = extractValidCoordinates(item);
+    if (coords !== null) withGpsCount++;
+
     const itemAlbumKeys = collectItemAlbumKeys(item, albumIndex);
-    const albumTitles = resolveItemAlbumTitles(item, albumIndex);
+    if (
+      itemAlbumKeys.size > 0 ||
+      (item.sourceAlbumTitle && item.sourceAlbumTitle.trim().length > 0)
+    ) {
+      withAlbumLinkCount++;
+    }
+    const albumTitles = resolveItemAlbumTitlesFromKeys(item, itemAlbumKeys, albumIndex);
 
     for (const albumKey of itemAlbumKeys) {
       const keyList = albumMediaKeysMap.get(albumKey);
@@ -410,7 +463,7 @@ export function buildImmichManifest(
       timestampMs,
       timezoneOffsetSec: normalizeTimezoneSeconds(item.timezoneOffset),
       creationTime: safeIsoString(creationMs),
-      description: resolveDescription(item),
+      description,
       isFavorite: Boolean(item.isFavorite),
       isArchived: Boolean(item.isArchived),
       latitude: coords ? coords[0] : null,
@@ -437,6 +490,16 @@ export function buildImmichManifest(
       albums: albumTitles,
     };
   }
+
+  const stats = finalizePreflightReport(
+    items.length,
+    enrichedCount,
+    withFileNameCount,
+    withDescriptionCount,
+    withGpsCount,
+    withAlbumLinkCount,
+    albums.length
+  );
 
   const albumRecords: MigrationAlbumRecord[] = albums.map((album) => {
     const mediaKeys = albumMediaKeysMap.get(album.mediaKey) ?? [];

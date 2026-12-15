@@ -16,6 +16,7 @@ import type {
 import type { DateRestorerEngine } from './date-restorer';
 import { errorMessage } from './executor';
 import { normalizeGeoCoordinates } from './geo';
+import { isWasmAccelActive, reconcileTakeoutFilenameWasm } from './wasm-accel';
 
 const DAY_MS = 86_400_000;
 const MAX_VALID_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
@@ -135,6 +136,15 @@ function parseFlexibleTimezoneSec(raw: unknown): number | undefined {
   return undefined;
 }
 
+const DAYS_PER_MONTH_NON_LEAP = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function daysInUtcMonth(year: number, month: number): number {
+  if (month === 2) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  }
+  return DAYS_PER_MONTH_NON_LEAP[month] ?? 0;
+}
+
 function isValidCalendarDate(
   year: number,
   month: number,
@@ -145,7 +155,7 @@ function isValidCalendarDate(
 ): boolean {
   if (year < 1900 || year > 9999) return false;
   if (month < 1 || month > 12) return false;
-  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const maxDay = daysInUtcMonth(year, month);
   if (day < 1 || day > maxDay) return false;
   if (hour < 0 || hour > 23) return false;
   if (minute < 0 || minute > 59) return false;
@@ -620,51 +630,70 @@ function parseFixerJsonEntries(records: unknown[], warnings: string[]): TakeoutE
 function parseRfc4180Csv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
+  const len = text.length;
+  let i = 0;
 
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-
-    if (inQuotes) {
-      if (ch === '"') {
-        if (i + 1 < text.length && text[i + 1] === '"') {
-          field += '"';
-          i++;
+  while (i < len) {
+    if (text.charCodeAt(i) === 34) {
+      // Quoted field: slice spans between escaped "" pairs to avoid char-by-char concat
+      i++;
+      let field = '';
+      let spanStart = i;
+      while (i < len) {
+        if (text.charCodeAt(i) === 34) {
+          if (i + 1 < len && text.charCodeAt(i + 1) === 34) {
+            field += text.slice(spanStart, i + 1);
+            i += 2;
+            spanStart = i;
+          } else {
+            field += text.slice(spanStart, i);
+            i++;
+            break;
+          }
         } else {
-          inQuotes = false;
+          i++;
         }
-      } else {
-        field += ch;
       }
-      continue;
-    }
-
-    if (ch === '"' && field.length === 0) {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(field);
-      field = '';
-    } else if (ch === '\r') {
-      row.push(field);
-      field = '';
-      rows.push(row);
-      row = [];
-      if (i + 1 < text.length && text[i + 1] === '\n') {
+      // Consume any trailing chars until delimiter/newline
+      const tailStart = i;
+      while (i < len) {
+        const c = text.charCodeAt(i);
+        if (c === 44 || c === 13 || c === 10) break;
         i++;
       }
-    } else if (ch === '\n') {
+      if (i > tailStart) field += text.slice(tailStart, i);
       row.push(field);
-      field = '';
-      rows.push(row);
-      row = [];
     } else {
-      field += ch;
+      // Unquoted field: single zero-copy slice
+      const start = i;
+      while (i < len) {
+        const c = text.charCodeAt(i);
+        if (c === 44 || c === 13 || c === 10) break;
+        i++;
+      }
+      row.push(text.slice(start, i));
+    }
+
+    if (i < len) {
+      const delim = text.charCodeAt(i);
+      if (delim === 44) {
+        i++;
+        if (i === len) {
+          row.push('');
+        }
+      } else if (delim === 13) {
+        rows.push(row);
+        row = [];
+        i += i + 1 < len && text.charCodeAt(i + 1) === 10 ? 2 : 1;
+      } else if (delim === 10) {
+        rows.push(row);
+        row = [];
+        i++;
+      }
     }
   }
 
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
+  if (row.length > 0) {
     rows.push(row);
   }
 
@@ -1036,13 +1065,7 @@ function stripLocalizedEditedSuffix(normalizedBase: string): string | null {
 }
 
 function isSameUtcCalendarDay(msA: number, msB: number): boolean {
-  const a = new Date(msA);
-  const b = new Date(msB);
-  return (
-    a.getUTCFullYear() === b.getUTCFullYear() &&
-    a.getUTCMonth() === b.getUTCMonth() &&
-    a.getUTCDate() === b.getUTCDate()
-  );
+  return Math.floor(msA / DAY_MS) === Math.floor(msB / DAY_MS);
 }
 
 function hasValidCloudGps(item: MediaItem): boolean {
@@ -1065,16 +1088,17 @@ export function reconcileTakeoutAgainstCloud(
       : 60;
   const includeTimezoneOnly = Boolean(options.includeTimezoneOnly);
 
-  const byMediaKey = new Map<string, MediaItem>();
-  const byDedupKey = new Map<string, MediaItem>();
-  const byExactFileName = new Map<string, MediaItem[]>();
+  const byMediaKeyIdx = new Map<string, number>();
+  const byDedupKeyIdx = new Map<string, number>();
+  const useWasm = isWasmAccelActive() && entries.length > 0 && cloudItems.length > 0;
+  const byExactFileName = useWasm ? null : new Map<string, MediaItem[]>();
 
   for (let i = 0; i < cloudItems.length; i++) {
     const item = cloudItems[i];
-    if (item.mediaKey) byMediaKey.set(item.mediaKey, item);
-    if (item.dedupKey) byDedupKey.set(item.dedupKey, item);
+    if (item.mediaKey) byMediaKeyIdx.set(item.mediaKey, i);
+    if (item.dedupKey) byDedupKeyIdx.set(item.dedupKey, i);
 
-    if (typeof item.fileName === 'string' && item.fileName.trim().length > 0) {
+    if (byExactFileName && typeof item.fileName === 'string' && item.fileName.trim().length > 0) {
       const norm = normalizeExactFileName(item.fileName);
       let bucket = byExactFileName.get(norm);
       if (!bucket) {
@@ -1083,6 +1107,50 @@ export function reconcileTakeoutAgainstCloud(
       }
       bucket.push(item);
     }
+  }
+
+  let wasmMatches: Int32Array | null = null;
+  if (useWasm) {
+    const m = cloudItems.length;
+    const k = entries.length;
+    const cloudNames = new Array<string>(m);
+    const cloudTsMs = new Float64Array(m);
+    const cloudCreationMs = new Float64Array(m);
+    for (let i = 0; i < m; i++) {
+      const c = cloudItems[i];
+      cloudNames[i] = typeof c.fileName === 'string' ? c.fileName : '';
+      cloudTsMs[i] = typeof c.timestamp === 'number' ? c.timestamp : Number.NaN;
+      cloudCreationMs[i] =
+        typeof c.creationTimestamp === 'number' ? c.creationTimestamp : Number.NaN;
+    }
+
+    const entryNames = new Array<string>(k);
+    const entryTsMs = new Float64Array(k);
+    const prematchedIdx = new Int32Array(k);
+    for (let i = 0; i < k; i++) {
+      const e = entries[i];
+      entryNames[i] = e.fileName;
+      entryTsMs[i] = e.timestampMs;
+      let pre = -1;
+      if (e.mediaKey) {
+        const idx = byMediaKeyIdx.get(e.mediaKey);
+        if (idx !== undefined) pre = idx;
+      }
+      if (pre < 0 && e.dedupKey) {
+        const idx = byDedupKeyIdx.get(e.dedupKey);
+        if (idx !== undefined) pre = idx;
+      }
+      prematchedIdx[i] = pre;
+    }
+
+    wasmMatches = reconcileTakeoutFilenameWasm(
+      cloudNames,
+      cloudTsMs,
+      cloudCreationMs,
+      entryNames,
+      entryTsMs,
+      prematchedIdx
+    );
   }
 
   interface ResolvedCandidate {
@@ -1112,27 +1180,13 @@ export function reconcileTakeoutAgainstCloud(
     let cloudItem: MediaItem | undefined;
     let matchConfidence: ReconciliationDiffItem['matchConfidence'] = 'none';
 
-    // Tier 1: Exact mediaKey or dedupKey match
-    if (entry.mediaKey && byMediaKey.has(entry.mediaKey)) {
-      cloudItem = byMediaKey.get(entry.mediaKey);
-      matchConfidence = 'exact-key';
-    } else if (entry.dedupKey && byDedupKey.has(entry.dedupKey)) {
-      cloudItem = byDedupKey.get(entry.dedupKey);
-      matchConfidence = 'exact-key';
-    }
+    if (wasmMatches !== null) {
+      const base = i * 3;
+      const st = wasmMatches[base];
+      const cIdx = wasmMatches[base + 1];
+      const aux = wasmMatches[base + 2];
 
-    // Tier 2 & 3: Normalized filename match (exact first, then localized `-edited` fallback)
-    if (!cloudItem) {
-      const normName = normalizeExactFileName(entry.fileName);
-      let candidates = normName ? byExactFileName.get(normName) : undefined;
-      if (!candidates || candidates.length === 0) {
-        const unEdited = stripLocalizedEditedSuffix(normName);
-        if (unEdited) {
-          candidates = byExactFileName.get(unEdited);
-        }
-      }
-
-      if (!candidates || candidates.length === 0) {
+      if (st === 0) {
         pass1[i] = {
           kind: 'unmatched',
           diff: {
@@ -1144,54 +1198,140 @@ export function reconcileTakeoutAgainstCloud(
         };
         continue;
       }
+      if (st === 1) {
+        const creationCount = (aux >>> 16) & 0xffff;
+        const totalCandidates = aux & 0xffff;
+        pass1[i] = {
+          kind: 'ambiguous',
+          diff: {
+            entry,
+            matchConfidence: 'none',
+            status: 'ambiguous',
+            reason: `Ambiguous filename "${entry.fileName}": ${creationCount} of ${totalCandidates} cloud items share creationTimestamp within 24h.`,
+          },
+        };
+        continue;
+      }
+      if (st === 2) {
+        pass1[i] = {
+          kind: 'ambiguous',
+          diff: {
+            entry,
+            matchConfidence: 'none',
+            status: 'ambiguous',
+            reason: `Ambiguous filename "${entry.fileName}": matched ${aux} cloud items with no unique timestamp disambiguation.`,
+          },
+        };
+        continue;
+      }
 
-      if (candidates.length === 1) {
-        cloudItem = candidates[0];
-        matchConfidence = 'exact-filename';
-      } else {
-        // Multi-candidate disambiguation:
-        // 1) Exactly 1 candidate with creationTimestamp within 24h of entry.timestampMs
-        const creationMatches = candidates.filter(
-          (c) =>
-            isValidTimestampMs(c.creationTimestamp) &&
-            Math.abs(c.creationTimestamp - entry.timestampMs) <= DAY_MS
-        );
+      cloudItem = cloudItems[cIdx];
+      matchConfidence =
+        st === 3 ? 'exact-key' : st === 4 ? 'exact-filename' : 'disambiguated';
+    } else {
+      // Tier 1: Exact mediaKey or dedupKey match
+      if (entry.mediaKey) {
+        const idx = byMediaKeyIdx.get(entry.mediaKey);
+        if (idx !== undefined) {
+          cloudItem = cloudItems[idx];
+          matchConfidence = 'exact-key';
+        }
+      }
+      if (!cloudItem && entry.dedupKey) {
+        const idx = byDedupKeyIdx.get(entry.dedupKey);
+        if (idx !== undefined) {
+          cloudItem = cloudItems[idx];
+          matchConfidence = 'exact-key';
+        }
+      }
 
-        if (creationMatches.length === 1) {
-          cloudItem = creationMatches[0];
-          matchConfidence = 'disambiguated';
-        } else if (creationMatches.length > 1) {
+      // Tier 2 & 3: Normalized filename match (exact first, then localized `-edited` fallback)
+      if (!cloudItem) {
+        const normName = normalizeExactFileName(entry.fileName);
+        let candidates = normName && byExactFileName ? byExactFileName.get(normName) : undefined;
+        if ((!candidates || candidates.length === 0) && byExactFileName) {
+          const unEdited = stripLocalizedEditedSuffix(normName);
+          if (unEdited) {
+            candidates = byExactFileName.get(unEdited);
+          }
+        }
+
+        if (!candidates || candidates.length === 0) {
           pass1[i] = {
-            kind: 'ambiguous',
+            kind: 'unmatched',
             diff: {
               entry,
               matchConfidence: 'none',
-              status: 'ambiguous',
-              reason: `Ambiguous filename "${entry.fileName}": ${creationMatches.length} of ${candidates.length} cloud items share creationTimestamp within 24h.`,
+              status: 'unmatched',
+              reason: `No cloud item matched filename "${entry.fileName}".`,
             },
           };
           continue;
+        }
+
+        if (candidates.length === 1) {
+          cloudItem = candidates[0];
+          matchConfidence = 'exact-filename';
         } else {
-          // 2) Fallback: exactly 1 candidate whose cloud timestamp is on the same UTC calendar day
-          const sameDayMatches = candidates.filter(
-            (c) =>
-              isValidTimestampMs(c.timestamp) &&
-              isSameUtcCalendarDay(c.timestamp, entry.timestampMs)
-          );
-          if (sameDayMatches.length === 1) {
-            cloudItem = sameDayMatches[0];
+          // Multi-candidate disambiguation (zero intermediate array allocations):
+          // 1) Exactly 1 candidate with creationTimestamp within 24h of entry.timestampMs
+          let creationCount = 0;
+          let creationMatch: MediaItem | undefined;
+          for (let c = 0; c < candidates.length; c++) {
+            const cand = candidates[c];
+            if (
+              isValidTimestampMs(cand.creationTimestamp) &&
+              Math.abs(cand.creationTimestamp - entry.timestampMs) <= DAY_MS
+            ) {
+              creationCount++;
+              creationMatch = cand;
+            }
+          }
+
+          if (creationCount === 1 && creationMatch) {
+            cloudItem = creationMatch;
             matchConfidence = 'disambiguated';
-          } else {
+          } else if (creationCount > 1) {
             pass1[i] = {
               kind: 'ambiguous',
               diff: {
                 entry,
                 matchConfidence: 'none',
                 status: 'ambiguous',
-                reason: `Ambiguous filename "${entry.fileName}": matched ${candidates.length} cloud items with no unique timestamp disambiguation.`,
+                reason: `Ambiguous filename "${entry.fileName}": ${creationCount} of ${candidates.length} cloud items share creationTimestamp within 24h.`,
               },
             };
             continue;
+          } else {
+            // 2) Fallback: exactly 1 candidate whose cloud timestamp is on the same UTC calendar day
+            let sameDayCount = 0;
+            let sameDayMatch: MediaItem | undefined;
+            for (let c = 0; c < candidates.length; c++) {
+              const cand = candidates[c];
+              if (
+                isValidTimestampMs(cand.timestamp) &&
+                isSameUtcCalendarDay(cand.timestamp, entry.timestampMs)
+              ) {
+                sameDayCount++;
+                sameDayMatch = cand;
+                if (sameDayCount > 1) break;
+              }
+            }
+            if (sameDayCount === 1 && sameDayMatch) {
+              cloudItem = sameDayMatch;
+              matchConfidence = 'disambiguated';
+            } else {
+              pass1[i] = {
+                kind: 'ambiguous',
+                diff: {
+                  entry,
+                  matchConfidence: 'none',
+                  status: 'ambiguous',
+                  reason: `Ambiguous filename "${entry.fileName}": matched ${candidates.length} cloud items with no unique timestamp disambiguation.`,
+                },
+              };
+              continue;
+            }
           }
         }
       }

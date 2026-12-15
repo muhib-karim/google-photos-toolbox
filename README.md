@@ -28,7 +28,7 @@
     <img src="https://img.shields.io/github/v/release/muhib-karim/google-photos-toolbox?style=flat-square&color=34d399" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Dependencies-0_runtime-4f8cff?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/ISTQB_Tests-212%2F212_PASS_(13_Suites)-34d399?style=flat-square" alt="212 ISTQB Tests" />
+  <img src="https://img.shields.io/badge/ISTQB_Tests-228%2F228_PASS_(14_Suites)-34d399?style=flat-square" alt="228 ISTQB Tests" />
   <img src="https://img.shields.io/badge/Real_Browser_E2E-61%2F61_PASS_(Chromium%2FFirefox%2FWebKit)-8b5cf6?style=flat-square" alt="61/61 Real Browser E2E" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-fbbf24?style=flat-square" alt="MIT License" />
@@ -46,13 +46,14 @@
 
 ## What's New in `v2.0` Pro Toolbox
 
-Everything runs **100% locally in your browser tab** (`81.55 KB` gzipped userscript, `0` runtime dependencies, `0` external servers):
+Everything runs **100% locally in your browser tab** (`84.85 KB` gzipped userscript, `0` runtime dependencies, `0` external servers — plus optional Rust/WASM acceleration via `rust/gptb-wasm`):
 
 - **Migration Bridge (Immich / PhotoPrism / ExifTool Sidecars)**: Export your local IndexedDB library as an **Immich v1 Migration Manifest** (+ auto-generated zero-dep Node 22+ `immich-sync-albums.mjs` album restore script), **PhotoPrism / ExifTool `-json=` sidecar array** (with basename & leading-`-` CLI-spoofing guards), or **OWASP formula-safe Portable CSV/JSON**, complete with a live Pre-Flight Completeness Meter.
 - **Takeout Reconciliation (`google-takeout-metadata-fixer` → Cloud Batch Fixer)**: Import `exiftool -json`, Google Takeout `.supplemental-metadata.json` sidecars (including localized `-edited` & `(N)` duplicate matching), fixer JSON/CSV, or `gptk-date-restorer` tuples → diff local corrected dates against cloud dates with strict ambiguity protection → batch-fix mismatches via **20× multiplexed `DaSgWe` + `AQNOFd` RPCs** with 1-Item Canary mode and IndexedDB reconciliation.
 - **Non-Lossy Duplicate Merge with Metadata Union**: Unions loser descriptions (`fill-missing` or `concat-unique`), favorite status, private & shared album memberships, and optional earliest taken date onto the highest-quality keeper **before** trashing losers — with a strict ISTQB-verified safety invariant that **never trashes any loser if any metadata upgrade fails or if it shares a keeper's `dedupKey`**.
 - **Quota Forecasting & Library Health Score**: Computes 12-month UTC storage burn-rate trends (`accelerating` / `steady` / `decelerating`) with a pure-SVG Dashboard chart, projected fill date, dynamic Smart Recipe recommendations ranked by reclaimable GB and **`+months runway`**, and a 5-dimension **Library Health Score (0–100, Grade A–F)**.
 - **Partner & Shared-Library Quota Audit**: Surfaces invisible quota hogs inside shared albums and partner-shared saves with zero cross-album double counting, per-album breakdown, conservative Storage-Saver reclaim estimates, 1-click Filter & Preview drill-down, and formula-safe CSV export.
+- **Optional Rust/WASM Compute Accelerator (`rust/gptb-wasm` + `src/engine/wasm-accel.ts`)**: Fat-LTO (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `wasm-opt -O3`) 80.9 KB `.wasm` module accelerating 100k exact duplicate & 64-bit dHash MIH clustering (`i32.popcnt`), E7 GPS pairwise normalization & spatial bucketing, Takeout fuzzy localized `-edited` reconciliation, and 100k quota burn-rate forecasting — with 100% bit-for-bit parity pure-TS fallback so extensions/bookmarklets stay zero-dep and live Google Photos CSP/Trusted-Types compliant.
 - **Chrome Web Store & Firefox AMO Production Submission Pack**: Hardened least-privilege MV3 manifest (`activeTab`, `scripting`, `16/32/48/128` PNG icons, `world: "MAIN"`, ≤ 132-char description), hosted **[Privacy Policy](https://muhib-karim.github.io/google-photos-toolbox/privacy.html)**, copy-paste **[Store Submission Guide (`docs/CHROME_WEB_STORE.md`)](docs/CHROME_WEB_STORE.md)**, exact 1× 24-bit RGB promotional tiles (`docs/assets/store/`), and automated policy tests (`tests/cws-policy.test.ts`).
 
 <p align="center">
@@ -141,6 +142,19 @@ Run `pnpm bench` locally to regenerate [`benchmarks/results.json`](benchmarks/re
 | UI Log Throughput (10,000 entries, 500-cap RingLog vs unbounded) | 709.26 ms → **4.08 ms** | 1,010.22 ms → **5.29 ms** | **173.8× / 190.8×** |
 <!-- BENCHMARK_TABLE_END -->
 
+### Optional Rust/WASM (`gptb-wasm`) & Ponytail Audit Benchmarks (`benchmarks/bench_rust_accel.mjs`)
+
+Run `pnpm build:wasm && pnpm bench:rust` to regenerate [`benchmarks/results-rust-accel.json`](benchmarks/results-rust-accel.json) with 100% parity assertions across all kernels (`Node v22.23.5`, x86_64):
+
+| Workload (100% Exact Parity) | BEFORE (v2.0.1) | Pure-TS AFTER | Rust/WASM (`gptb-wasm`) | Speedup vs BEFORE |
+| --- | ---: | ---: | ---: | ---: |
+| Exact Duplicate Clustering (100,000 items) | 162.97 ms | 143.06 ms | **56.26 ms** | **2.90×** |
+| 64-bit dHash MIH Clustering (20,000 images @ 0.95) | 15.89 ms | 15.89 ms | **4.19 ms** | **3.79×** |
+| E7 GPS Normalization & Spatial Bucketing (100,000 coords) | 26.65 ms | 47.90 ms (sorted) | **12.18 ms** (sorted) | **2.19×** |
+| Takeout Fuzzy Filename/Timestamp Reconcile (50,000 entries, 5 locales) | 201.95 ms | 201.95 ms | **149.32 ms** | **1.35×** |
+| Quota Burn-Rate Forecasting & 12-Mo Bucketing (100,000 items) | 36.76 ms | 7.09 ms | **3.20 ms** | **11.47×** |
+| Duplicate Merge Album Union (5,000 clusters × 200 albums) | 163.71 ms | **23.08 ms** | — (O(M + C·k) index) | **7.09×** |
+
 ### 100,000-Photo Scale & v2.0 Pro Engine Stress Verification (`tests/e2e/stress-100k.mjs`)
 
 | Stress Workload | ARM64 (Mobile Linux) | x86_64 Cloud (Xeon 2.2 GHz) | Status |
@@ -158,7 +172,7 @@ Run `pnpm bench` locally to regenerate [`benchmarks/results.json`](benchmarks/re
 
 ### ISTQB Verification & Multi-Engine Real Browser E2E (`docs/TEST_PLAN.md` · `benchmarks/e2e-verification.json`)
 
-Every release is verified to **ISTQB / ISO/IEC/IEEE 29119** standards (**216/216 Vitest tests across 13 suites** + **61/61 real browser Playwright assertions across all 3 engines under live Google Photos `'strict-dynamic'` + Trusted Types CSP** + independent adversarial security & visual QA audits):
+Every release is verified to **ISTQB / ISO/IEC/IEEE 29119** standards (**228/228 Vitest tests across 14 suites (verified in BOTH Pure-TS fallback AND global Rust/WASM modes) + 6/6 Rust unit tests (`cargo clippy -D warnings` 0 warnings)** + **61/61 real browser Playwright assertions across all 3 engines under live Google Photos `'strict-dynamic'` + Trusted Types CSP** + independent adversarial security & visual QA audits):
 
 | Real Browser Engine | Desktop 50k Sandbox, Forecast & 4 Pro Tools | Mobile Touch (`390×844`) + Shared Audit | Live Dual CSP (`strict-dynamic` + TT) + Real IDB | Native Extension / Nonce Bookmarklet / `/privacy.html` | Score |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -239,9 +253,11 @@ Requires **Node.js 22+** and **pnpm 11+**:
 pnpm install
 pnpm typecheck   # Strict TypeScript check (tsc --noEmit)
 pnpm lint        # ESLint across src/, scripts/, benchmarks/, tests/
-pnpm test        # 212 ISTQB Vitest tests across 13 suites
+pnpm test        # 228 ISTQB + Rust/WASM parity Vitest tests across 14 suites
 pnpm build       # Builds all 5 targets into dist/ and docs/
+pnpm build:wasm  # Optional: builds rust/gptb-wasm (nodejs + web, fat LTO + wasm-opt -O3)
 pnpm bench       # Runs head-to-head benchmark suite -> benchmarks/results.json
+pnpm bench:rust  # Runs 100k Rust/WASM vs Pure-TS benchmark -> benchmarks/results-rust-accel.json
 pnpm verify      # Full CI pipeline: typecheck + lint + test + build
 ```
 

@@ -1,5 +1,4 @@
 import type { Filter, MediaItem, SortMode } from '../types';
-import { normalizeGeoCoordinates } from './geo';
 
 const SIZE_UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {
   '': 1,
@@ -462,15 +461,36 @@ export function compileFilterPredicate(
     if (hasDurationFilter && !inRange(item.duration, minDur, maxDur)) return false;
 
     if (needsGeoCoords) {
-      const normalized = normalizeGeoCoordinates(item.geoLocation?.coordinates);
-      const validCoords = normalized !== null;
+      const coords = item.geoLocation?.coordinates;
+      let validCoords = false;
+      let lat = 0;
+      let lng = 0;
+
+      if (Array.isArray(coords) && coords.length >= 2) {
+        const rawLat = coords[0];
+        const rawLng = coords[1];
+        if (
+          typeof rawLat === 'number' &&
+          typeof rawLng === 'number' &&
+          Number.isFinite(rawLat) &&
+          Number.isFinite(rawLng)
+        ) {
+          const isE7 =
+            Number.isInteger(rawLat) &&
+            Number.isInteger(rawLng) &&
+            (Math.abs(rawLat) > 1_000 || Math.abs(rawLng) > 1_000);
+          lat = isE7 ? rawLat / 1e7 : rawLat;
+          lng = isE7 ? rawLng / 1e7 : rawLng;
+          if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0)) {
+            validCoords = true;
+          }
+        }
+      }
 
       if (!matchBool(hasLocation, 'true', validCoords)) return false;
 
       if (hasGpsBox) {
-        if (!normalized) return false;
-        const [lat, lng] = normalized;
-
+        if (!validCoords) return false;
         if (lat < south || lat > north) return false;
         if (crossesAntimeridian) {
           if (lng < west && lng > east) return false;

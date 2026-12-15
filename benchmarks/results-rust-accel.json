@@ -1,0 +1,66 @@
+{
+  "generatedAt": "2026-12-15T14:22:08.697Z",
+  "wasmLoaded": true,
+  "environment": {
+    "node": "v22.23.5",
+    "platform": "linux",
+    "arch": "x64",
+    "cpuCount": 12
+  },
+  "benchmarks": [
+    {
+      "id": "exact_dup_100k",
+      "name": "Exact Duplicate Clustering (100,000 items)",
+      "beforeMs": 162.97,
+      "pureTsAfterMs": 143.06,
+      "wasmAfterMs": 56.26,
+      "speedupVsBefore": 2.9,
+      "clusters": 2000
+    },
+    {
+      "id": "mih_20k_64bit",
+      "name": "64-bit dHash MIH Clustering (20,000 images, 0.95 threshold)",
+      "beforeMs": 15.89,
+      "pureTsAfterMs": 15.89,
+      "wasmAfterMs": 4.19,
+      "wasmKernelOnlyMs": 4.91,
+      "speedupVsBefore": 3.79,
+      "clusters": 800
+    },
+    {
+      "id": "geo_e7_bucket_100k",
+      "name": "E7 GPS Normalization & Spatial Bucketing (100,000 coords)",
+      "beforeMs": 26.65,
+      "pureTsAfterMs": 47.9,
+      "wasmAfterMs": 12.18,
+      "speedupVsBefore": 2.19,
+      "validCoords": 70092
+    },
+    {
+      "id": "takeout_reconcile_50k",
+      "name": "Takeout Fuzzy Filename/Timestamp Reconcile (50,000 entries, 5 locales)",
+      "beforeMs": 201.95,
+      "pureTsAfterMs": 201.95,
+      "wasmAfterMs": 149.32,
+      "speedupVsBefore": 1.35,
+      "mismatches": 12496
+    },
+    {
+      "id": "quota_burn_100k",
+      "name": "Quota Burn-Rate Forecasting & 12-Mo Bucketing (100,000 items)",
+      "beforeMs": 36.76,
+      "pureTsAfterMs": 7.09,
+      "wasmAfterMs": 3.2,
+      "speedupVsBefore": 11.47
+    },
+    {
+      "id": "dup_merge_album_union_5k_200",
+      "name": "Duplicate Merge Album Union (5,000 clusters × 200 albums)",
+      "beforeMs": 163.71,
+      "pureTsAfterMs": 23.08,
+      "wasmAfterMs": null,
+      "speedupVsBefore": 7.09,
+      "albumLinks": 5000
+    }
+  ]
+}

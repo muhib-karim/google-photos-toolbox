@@ -32,7 +32,9 @@
     "lint": "eslint src scripts benchmarks tests",
     "test": "vitest run",
     "test:watch": "vitest",
+    "build:wasm": "wasm-pack build rust/gptb-wasm --release --target nodejs --out-dir pkg-node && wasm-pack build rust/gptb-wasm --release --target web --out-dir pkg-web",
     "bench": "node benchmarks/bench.mjs",
+    "bench:rust": "node benchmarks/bench_rust_accel.mjs",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {},

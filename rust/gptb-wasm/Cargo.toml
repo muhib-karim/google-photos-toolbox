@@ -1,0 +1,22 @@
+[package]
+name = "gptb-wasm"
+version = "2.1.0"
+edition = "2021"
+license = "MIT"
+description = "Optional Rust/WASM compute accelerator for Google Photos Toolbox (MIH/exact duplicate clustering, E7 GPS normalization & spatial bucketing, Takeout fuzzy reconciliation, and quota burn-rate forecasting)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals"]
