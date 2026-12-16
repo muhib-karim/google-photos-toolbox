@@ -3,10 +3,10 @@
 | Document Attribute | Value |
 | :--- | :--- |
 | **Product** | Google Photos Toolbox (`google-photos-toolbox`) |
-| **Target Release** | `v2.0.1` |
+| **Target Release** | `v3.0.0` |
 | **Standard Alignment** | ISTQB CTFL/CTAL & ISO/IEC/IEEE 29119-3 (Master Test Plan & RTM) |
 | **Test Runner & Tooling** | Vitest `3.x` (Node + `happy-dom` + `fake-indexeddb`), ESLint `9.x`, TypeScript `5.8` (`strict`), Playwright (Chromium + MV3, Firefox, WebKit) |
-| **Automated Test Inventory** | **13 Vitest suites / 216 tests** + **61 multi-engine Playwright E2E checks** (live Google Photos dual `'strict-dynamic'` + Trusted Types CSP on Chromium + MV3, Firefox, WebKit) + **10 100k-scale stress checks** + **dual-arch benchmarks** |
+| **Automated Test Inventory** | **15 Vitest suites / 235 tests** + **73 multi-engine Playwright E2E checks** (live Google Photos dual `'strict-dynamic'` + Trusted Types CSP + live Web Worker offload on Chromium + MV3, Firefox, WebKit) + **100k & 500k scale stress suites** + **reproducible x86_64 benchmarks** |
 
 ---
 
@@ -20,7 +20,7 @@
 - **Cross-browser & cross-architecture parity** — verified across Chromium (Desktop + MV3 extension), Firefox (Desktop + Android manifest), and WebKit/Safari on both **ARM64** (`benchmarks/results.json`) and **x86_64** (`benchmarks/results-x86_64.json`).
 
 ### 1.2 In-Scope vs. Out-of-Scope
-- **In-Scope**: RPC transport/AIMD/20× multiplexing, 32-RPC parser fixtures, IndexedDB storage & delta sync, single-pass filtering & sorting, exact & perceptual dHash MIH clustering, bulk executor & checkpointed Date Restorer, all 6 v2.0 Pro orchestrators (`getQuotaForecast`, `getMigrationPreflight`/`exportMigration`, `reconcileTakeout`/`applyTakeoutReconciliation`, `planDuplicateMerge`/`executeDuplicateMerge`, `auditSharedQuota`, concurrency run guard), Shadow DOM UI, multi-platform builds, CWS/AMO policy compliance, 100k scale stress, and real-browser E2E + visual QA.
+- **In-Scope**: RPC transport/AIMD/20× multiplexing, 32-RPC parser fixtures, Chunked IDB v2 storage & v1 migration (`gptb_index_v1`), `ColumnarMediaIndex` typed-array bitsets & 256-item zone maps, online 4×16 64-bit MIH & `ComputeWorkerPool`, bulk executor & checkpointed Date Restorer, all 8 v2.0–v3.0 Pro orchestrators (`getQuotaForecast`, `getMigrationPreflight`/`exportMigration`, `reconcileTakeout`/`applyTakeoutReconciliation`, `planDuplicateMerge`/`executeDuplicateMerge`, `auditSharedQuota`, `diffAgainstAccount`, `analyzeBurstsAndRoi`, `simulatePlaybook`/`executePlaybook`, concurrency & `stopEpoch` run guard), Shadow DOM UI (all 7 Pro Tools sections), multi-platform builds, CWS/AMO policy compliance, 100k & 500k scale stress, and real-browser E2E + visual QA.
 - **Out-of-Scope**: Live production mutations against real personal Google Photos accounts (replaced by recorded golden RPC fixtures in `tests/fixtures/parser/*.json`, `fake-indexeddb`, strict Trusted Types CSP browser mocks, and the 50k local sandbox).
 
 ---
@@ -44,10 +44,10 @@
 ### 2.3 Non-Functional Verification
 | Category | Harness / Artifact | Scope & Verified Thresholds |
 | :--- | :--- | :--- |
-| **100k Scale Stress** | `tests/e2e/stress-100k.mjs` | **10 scale checks**: 100k 9-predicate fused filter, 100k `analyzeStorage`, 20k 64-bit dHash MIH clustering, 25k IndexedDB write/read, 50k `RingLog` cap (500), plus 5 v2.0 Pro checks: 100k `forecastStorageQuota` (<1500 ms), 100k `auditSharedLibraryQuota` (<1000 ms), 50k `exportMigrationBundle` Immich + ExifTool (<4000 ms each), 10k `reconcileTakeoutAgainstCloud` vs 50k cloud (<1000 ms), 1k-cluster `planDuplicateMerge` (<500 ms). |
-| **Dual-Arch Benchmarks** | `benchmarks/bench.mjs`, `benchmarks/results.json` (ARM64), `benchmarks/results-x86_64.json` (x86_64) | Reproducible comparison vs. naive multi-pass / O(n²) / unbatched baselines verifying exact output parity alongside 5.4×–1875× speedups. |
+| **100k & 500k Scale Stress** | `tests/e2e/stress-100k.mjs`, `tests/e2e/stress-500k.mjs`, `benchmarks/stress-500k.json` | **10 × 100k checks** + **500k scale suite**: 500k `ColumnarMediaIndex` build (`272.17 ms`), query (`43.60 ms`) & `analyzeStorageFast` (`30.56 ms`), 100k online MIH (`82.69 ms`), 100k Chunked IDB v2 write/read (`471.00 / 479.00 ms`), 500k `forecastStorageQuota` (`1,274.76 ms`), 500k `auditSharedLibraryQuota` (`552.99 ms`), 500k `analyzeBurstsAndStorageRoi` (`98.93 ms`), 250k vs 50k `diffAccountLibraries` (`1,071.52 ms`), and 500k 4-playbook simulation (`1,819.31 ms`). |
+| **Cross-Arch & Cloud Benchmarks** | `benchmarks/bench.mjs`, `benchmarks/results-x86_64.json` (x86_64 Colab `AMD EPYC 7B12`) | Reproducible comparison vs. naive multi-pass / O(n²) / unbatched / v1-row IDB baselines verifying exact parity alongside **4.3×–4,386.8×** speedups. |
 | **CWS & AMO Policy Compliance** | `tests/cws-policy.test.ts` (9 tests) | MV3 manifest schema, 132-char description cap, least-privilege permissions, PNG IHDR dimensions, <2 MB ZIP/XPI archives, zero remote code, and `PRIVACY_POLICY.md` / `privacy.html` / `CHROME_WEB_STORE.md` sync. |
-| **Multi-Engine Real Browser E2E** | `tests/e2e/playwright.spec.mjs`, `benchmarks/e2e-verification.json` | **61 checks** across Chromium (21 checks incl. real MV3 extension `world=MAIN`), Firefox (20 checks), and WebKit (20 checks): 50k showcase boot, live benchmark parity, Desktop Dashboard Quota Forecast/Chart/Health Score, all 4 Pro Tools live (Migration Bridge, Takeout Reconciler, Duplicate Merge, Shared Quota Audit), hosted `/privacy.html`, Mobile 390px bottom sheet & Pro Tools audit, real browser IndexedDB reload persistence, strict Trusted Types CSP (0 violations), SPA `/lockedfolder` unlock, bookmarklet auto-open. |
+| **Multi-Engine Real Browser E2E** | `tests/e2e/playwright.spec.mjs`, `benchmarks/e2e-verification.json` | **73 checks** across Chromium (25 checks incl. real MV3 extension `world=MAIN`), Firefox (24 checks), and WebKit (24 checks): 50k showcase boot, live benchmark parity, **live Transferable Web Worker offload (`mode=worker`) in all 3 browsers**, Desktop Dashboard Quota Forecast/Chart/Health Score, **all 7 Pro Tools live** (Migration Bridge, Takeout Reconciler, Duplicate Merge, Shared Quota Audit, Multi-Account Diff, Burst & ROI Triage, Automation Playbooks), hosted `/privacy.html`, Mobile 390px bottom sheet & Pro Tools audit, real browser IDB v2 reload persistence, strict Trusted Types CSP (0 violations), SPA `/lockedfolder` unlock, bookmarklet auto-open. |
 | **Independent Visual QA Audit** | Playwright desktop & mobile captures (`docs/assets/screenshots/*.png`) | Independent visual inspection across Desktop (`1440×900` @2×) and Mobile (`390px`) viewports confirming contrast, zero clipping/horizontal overflow, readable hierarchy, and clean dark-mode rendering. |
 
 ---
@@ -56,24 +56,26 @@
 
 | # | Test Suite File | Test Count | Focus / ISTQB Level |
 | :-: | :--- | :-: | :--- |
-| 1 | `tests/batchexecute.test.ts` | 24 | Component: 32 RPC IDs, AIMD controller, `wrb.fr` framing, 20× multiplexing, retries |
+| 1 | `tests/batchexecute.test.ts` | 26 | Component: 32 RPC IDs, AIMD controller, `wrb.fr` framing, 20× multiplexing, single-RPC degradation, retries |
 | 2 | `tests/parser.test.ts` | 28 | Component: 16 golden RPC response fixtures (`tests/fixtures/parser/*.json`) & guards |
 | 3 | `tests/storage-sync.test.ts` | 7 | Integration: `LibraryIndexStore` (`fake-indexeddb` + memory fallback) & `DeltaSyncEngine` |
 | 4 | `tests/filters.test.ts` | 13 | Component (EP/BVA): Human sizes, durations, validation, single-pass fused predicate, sorting |
 | 5 | `tests/similarity.test.ts` | 8 | Component & Parity: `popcount32`, dHash, exact duplicates, MIH vs O(n²) brute-force parity |
 | 6 | `tests/date-parser.test.ts` | 5 | Component (EP/BVA): Filename timestamp extraction & calendar validation |
 | 7 | `tests/executor.test.ts` | 26 | Component/Integration: Smart Recipes, `ActionExecutor` bisection/canary, `DateRestorerEngine`, `ToolboxCore` |
-| 8 | `tests/ui-dom.test.ts` | 12 | Component/Security (`happy-dom`): Shadow DOM components (`ProToolsPanel`, `StorageDashboard`, `AlbumPicker`, `DateRestorerPanel`, `PreviewGrid`), `RingLog`, Trusted Types static audit |
-| 9 | `tests/builds.test.ts` | 5 | System/Build: Userscript (<95 KB gz, actual 81.55 KB), Chromium ZIP, Firefox XPI, Bookmarklets, SHA-256 manifest |
+| 8 | `tests/ui-dom.test.ts` | 13 | Component/Security (`happy-dom`): Shadow DOM components (`ProToolsPanel`, `StorageDashboard`, `AlbumPicker`, `DateRestorerPanel`, `PreviewGrid`), `unsafeWindow` event bridge, `RingLog`, Trusted Types static audit |
+| 9 | `tests/builds.test.ts` | 5 | System/Build: Userscript (<95 KiB gz, 94.46 KiB), Chromium ZIP, Firefox XPI, Bookmarklets, SHA-256 manifest |
 | 10 | `tests/cws-policy.test.ts` | 9 | Compliance/Security: CWS MV3 & Firefox AMO schemas, PNG IHDR, zero remote code, store docs |
-| 11 | `tests/istqb-migration-takeout.test.ts` | 31 | ISTQB Unit/State + Security Regression: Pillar 1 Migration Bridge (EP/BVA) & Pillar 2 Takeout Reconciler (5 formats/Decision Table) |
+| 11 | `tests/istqb-migration-takeout.test.ts` | 32 | ISTQB Unit/State + Security & E7 GPS Regression: Pillar 1 Migration Bridge (EP/BVA) & Pillar 2 Takeout Reconciler (5 formats/Decision Table) |
 | 12 | `tests/istqb-pro-analytics-merge.test.ts` | 29 | ISTQB Unit/Safety + Regression: Pillar 3 Non-Lossy Duplicate Merger, Pillar 4 Quota Forecast/Health Score, Pillar 5 Shared Audit |
-| 13 | `tests/istqb-core-integration.test.ts` | 15 | ISTQB Full-Stack Integration: `ToolboxCore` + `fake-indexeddb` across all 6 v2.0 Pro orchestrators + concurrency guard |
-| | **Total** | **212** | **100% deterministic, zero live network dependencies** |
+| 13 | `tests/istqb-core-integration.test.ts` | 15 | ISTQB Full-Stack Integration: `ToolboxCore` + `fake-indexeddb` across Pro orchestrators + concurrency guard |
+| 14 | `tests/v3-engine-pro.test.ts` | 7 | v3.0 Parity & Pro Verification: 150-query Columnar fuzz vs `filterMediaSinglePass`, online MIH parity, `ComputeWorkerPool` CSP fallback, Chunked IDB v2 + v1 compat, Multi-Account Diff, Burst & ROI Triage, Automation Playbooks (`stopEpoch` abort & custom rules) |
+| 15 | `tests/wasm-accel.test.ts` | 12 | Rust/WASM Parity & Ponytail Regression: Pure-TS/WASM parity across MIH, exact duplicates, E7 GPS bucketing, Takeout fuzzy reconcile, quota burn forecast + CSV newline/zero-width/BOM guard, single-pass manifest preflight, inverted-index merge, concurrent IDB cache race & RFC 4180 CSV |
+| | **Total** | **235** | **100% deterministic, zero live network dependencies** |
 
 ---
 
-## 4. Requirements Traceability Matrix (`REQ-01` – `REQ-22`)
+## 4. Requirements Traceability Matrix (`REQ-01` – `REQ-28`)
 
 | Req ID | Requirement Summary | Source Module(s) | Vitest Suite(s) | E2E / Stress / Bench Verification |
 | :--- | :--- | :--- | :--- | :--- |
@@ -98,7 +100,13 @@
 | **REQ-19** | **v2.0 Pro:** Non-lossy Duplicate Merger (winner metadata union before trash, per-cluster spare-on-failure invariant, Canary & cooperative `stop()`) | `src/engine/duplicate-merger.ts`, `src/engine/core.ts`, `src/ui/components/pro-tools-panel.ts` | `tests/istqb-pro-analytics-merge.test.ts`, `tests/istqb-core-integration.test.ts`, `tests/ui-dom.test.ts` | `playwright.spec.mjs` (Duplicate Merge plan -> canary), `stress-100k.mjs` (1k-cluster plan) |
 | **REQ-20** | **v2.0 Pro:** Storage Quota Burn-Rate Forecasting, 12-month UTC series, dynamic recipe runway & 5-dimension Library Health Score | `src/engine/quota-forecast.ts`, `src/engine/core.ts`, `src/ui/components/storage-dashboard.ts` | `tests/istqb-pro-analytics-merge.test.ts`, `tests/istqb-core-integration.test.ts`, `tests/ui-dom.test.ts` | `playwright.spec.mjs` (Dashboard Forecast/Chart/Health), `stress-100k.mjs` (100k forecast) |
 | **REQ-21** | **v2.0 Pro:** Shared-Library & Partner-Shared Quota Audit (shared-only album & partner pagination, cross-source deduplication, fault resilience, safe CSV) | `src/engine/shared-audit.ts`, `src/engine/core.ts`, `src/ui/components/pro-tools-panel.ts` | `tests/istqb-pro-analytics-merge.test.ts`, `tests/istqb-core-integration.test.ts`, `tests/ui-dom.test.ts` | `playwright.spec.mjs` (Desktop + Mobile Shared Audit), `stress-100k.mjs` (100k audit) |
-| **REQ-22** | **v2.0 Pro:** Strict Run-Isolation & Concurrency Guard (mutual exclusion across mutating Pro/core jobs & guaranteed lock release on error) | `src/engine/core.ts` | `tests/executor.test.ts`, `tests/istqb-core-integration.test.ts` | — |
+| **REQ-22** | **v2.0 Pro:** Strict Run-Isolation & Concurrency Guard (mutual exclusion across mutating Pro/core jobs & guaranteed lock release on error) | `src/engine/core.ts` | `tests/executor.test.ts`, `tests/istqb-core-integration.test.ts`, `tests/v3-engine-pro.test.ts` | — |
+| **REQ-23** | **v3.0 Core:** `ColumnarMediaIndex` SoA bitsets, 256-item zone maps, prefix/extension bitsets & `analyzeStorageFast` parity | `src/engine/columnar-index.ts`, `src/storage/idb-index.ts`, `src/engine/core.ts` | `tests/v3-engine-pro.test.ts`, `tests/filters.test.ts` | `bench.mjs` (`columnar_filter_50k`), `stress-500k.mjs`, `playwright.spec.mjs` |
+| **REQ-24** | **v3.0 Core:** Online 4×16 64-bit MIH + exact-hash collapse & Trusted-Types Transferable `ComputeWorkerPool` with CSP fallback | `src/engine/similarity.ts`, `src/engine/worker-pool.ts`, `src/ui/app.ts` | `tests/v3-engine-pro.test.ts`, `tests/similarity.test.ts` | `bench.mjs` (`mih_similarity_10k`), `stress-500k.mjs`, `playwright.spec.mjs` (Web Worker in 3 browsers) |
+| **REQ-25** | **v3.0 Storage:** Chunked page-packed IDB v2 (`media_chunks` 2048, `hash_chunks` 4096), transparent v1 read compat, $O(1)$ delete & `listIndexedAccounts` | `src/storage/idb-index.ts` | `tests/v3-engine-pro.test.ts`, `tests/storage-sync.test.ts` | `bench.mjs` (`idb_chunked_25k`), `stress-500k.mjs`, `playwright.spec.mjs` |
+| **REQ-26** | **v3.0 Pro:** Multi-Account Diff (`AccountSnapshot` v1, 3-tier `dedupKey`/dHash/filename-meta matching, gap backfills & safe CSV) | `src/engine/multi-account-diff.ts`, `src/engine/core.ts`, `src/ui/components/pro-tools-panel.ts` | `tests/v3-engine-pro.test.ts`, `tests/ui-dom.test.ts` | `bench.mjs`, `stress-500k.mjs`, `playwright.spec.mjs` (3 browsers) |
+| **REQ-27** | **v3.0 Pro:** Burst Group detector (best keeper preserved) & 6-Bucket Storage ROI Triage (`bytesPerItem` sort, Top-100 Pareto share) | `src/engine/burst-triage.ts`, `src/engine/core.ts`, `src/ui/components/pro-tools-panel.ts` | `tests/v3-engine-pro.test.ts`, `tests/ui-dom.test.ts` | `bench.mjs`, `stress-500k.mjs`, `playwright.spec.mjs` (3 browsers) |
+| **REQ-28** | **v3.0 Pro:** Automation Playbooks & Rules Engine (`4` built-ins + custom JSON, Columnar dry-run sim, `stopEpoch` abort, Canary mode) | `src/engine/playbooks.ts`, `src/engine/core.ts`, `src/ui/components/pro-tools-panel.ts` | `tests/v3-engine-pro.test.ts`, `tests/ui-dom.test.ts` | `bench.mjs`, `stress-500k.mjs`, `playwright.spec.mjs` (3 browsers) |
 
 ---
 
@@ -129,9 +137,9 @@
 | :--- | :--- | :--- |
 | **Type Safety** | `pnpm typecheck` | **0 errors** (strict TypeScript) |
 | **Static Lint** | `pnpm lint` | **0 errors** across `src/`, `scripts/`, `benchmarks/`, `tests/` |
-| **Automated Unit, ISTQB & Integration Tests** | `pnpm test` | **100% pass rate** (212/212 tests across 13 suites, 0 skipped, 0 unhandled rejections) |
+| **Automated Unit, ISTQB & Integration Tests** | `pnpm test` | **100% pass rate** (235/235 tests across 15 suites, 0 skipped, 0 unhandled rejections) |
 | **CWS MV3 & Firefox AMO Policy Compliance** | `pnpm vitest run tests/cws-policy.test.ts` | **100% pass rate** (9/9 policy, icon, archive, remote-code & privacy checks) |
 | **Deterministic Build & SHA-256 Verification** | `pnpm build && pnpm vitest run tests/builds.test.ts` | **Bit-for-bit verified** `dist/build-manifest.json` & `dist/SHA256SUMS.txt` |
-| **Real Multi-Engine Browser E2E** | `tests/e2e/playwright.spec.mjs` (`benchmarks/e2e-verification.json`) | **61/61 checks passing** (expanded from 40 baseline with v2.0 Pro Tools & privacy verification) across Chromium (+ MV3 extension), Firefox, and WebKit with **0 console/page/CSP errors** |
-| **100k Scale Performance Stress** | `node tests/e2e/stress-100k.mjs` | **10/10 stress assertions passing** within interactive latency budgets |
+| **Real Multi-Engine Browser E2E** | `tests/e2e/playwright.spec.mjs` (`benchmarks/e2e-verification.json`) | **73/73 checks passing** (including real Transferable Web Worker offload & all 7 Pro Tools across Chromium + MV3 extension [25], Firefox [24], and WebKit [24]) with **0 console/page/CSP errors** |
+| **100k & 500k Scale Performance Stress** | `node tests/e2e/stress-100k.mjs`, `node tests/e2e/stress-500k.mjs` | **10/10 100k checks** + **500k scale stress assertions passing** within interactive budgets |
 | **Visual QA Audit** | Independent inspection of desktop (`1440×900`) & mobile (`390px`) captures | **100% pass** — zero clipping, zero horizontal overflow, clean dark-mode contrast |

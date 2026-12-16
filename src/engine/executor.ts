@@ -1,1611 +1,625 @@
 import { TaskStoppedError, isApiRejection } from '../api/batchexecute';
 import type { PhotosApiClient } from '../api/client';
+import { applyBulkMediaInfo } from '../storage/delta-sync';
 import type { LibraryIndexStore } from '../storage/idb-index';
 import {
   DEFAULT_ENGINE_SETTINGS,
-  type ActionId,
-  type Album,
-  type EngineSettings,
-  type GeoEditParams,
-  type ItemInfoExt,
-  type JobCheckpoint,
-  type JobSummary,
-  type LogLevel,
-  type MediaItem,
-  type ProgressEvent,
-  type Source,
+  type ActionId, type Album, type EngineSettings, type GeoEditParams,
+  type JobCheckpoint, type JobSummary, type LogLevel, type MediaItem, type ProgressEvent, type Source,
 } from '../types';
 import { parseDateFromFilename } from './date-parser';
 import { normalizeGeoCoordinates } from './geo';
+import { asTrimmedString, chunkArray, errorMessage, escapeCsvCell, formatIsoTimestamp, normalizeTimezoneSeconds, pad2 } from './shared';
 
-/**
- * Actions that do not mutate Google Photos state and therefore bypass
- * Trash / Locked Folder prep actions, checkpoints, and Wake Lock.
- */
-export const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
-  'exportMetadata',
-  'exportJson',
-]);
+export { errorMessage } from './shared';
 
-/**
- * Shared circuit-breaker cap for consecutive API rejections without a single
- * successful batch/item during recursive bisection.
- */
+export const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['exportMetadata', 'exportJson']);
 export const MAX_REJECTIONS_WITHOUT_SUCCESS = 50;
-
-/** Google Photos hard item limit per album before auto-overflow. */
 export const ALBUM_MAX_ITEMS = 20_000;
-
-/** Maximum album item keys sent in a single batched `QD9nKf` reorder RPC. */
 export const ALBUM_ORDER_BATCH_SIZE = 500;
 
-export interface PrepAction {
-  id: ActionId;
-  label: string;
-}
+export interface PrepAction { id: ActionId; label: string; }
 
-/**
- * Determines whether a source requires a preparatory action before running
- * a mutating action (restoring from Trash or unlocking from Locked Folder).
- * Skips read-only actions and the preparatory action itself.
- */
-export function getPrepAction(
-  actionId: string,
-  source: Source
-): PrepAction | undefined {
-  if (READ_ONLY_ACTIONS.has(actionId)) {
-    return undefined;
-  }
-  if (source === 'trash') {
-    if (actionId === 'restoreTrash') return undefined;
-    return {
-      id: 'restoreTrash',
-      label: 'Restore from Trash',
-    };
-  }
-  if (source === 'lockedFolder') {
-    if (actionId === 'unLock') return undefined;
-    return {
-      id: 'unLock',
-      label: 'Move out of Locked Folder',
-    };
-  }
+export function getPrepAction(actionId: string, source: Source): PrepAction | undefined {
+  if (READ_ONLY_ACTIONS.has(actionId)) return undefined;
+  if (source === 'trash' && actionId !== 'restoreTrash') return { id: 'restoreTrash', label: 'Restore from Trash' };
+  if (source === 'lockedFolder' && actionId !== 'unLock') return { id: 'unLock', label: 'Move out of Locked Folder' };
   return undefined;
 }
 
-/**
- * Returns a user-facing hint when a source triggers automatic preparation
- * prior to mutating actions.
- */
 export function getSourceActionHint(source: Source): string | undefined {
-  if (source === 'trash') {
-    return 'Items in Trash will be automatically restored to your library before mutating actions run.';
-  }
-  if (source === 'lockedFolder') {
-    return 'Items in Locked Folder will be automatically moved out of Locked Folder before mutating actions run.';
-  }
+  if (source === 'trash') return 'Items in Trash will be automatically restored to your library before mutating actions run.';
+  if (source === 'lockedFolder') return 'Items in Locked Folder will be automatically moved out of Locked Folder before mutating actions run.';
   return undefined;
-}
-
-function escapeCsvCell(value: unknown): string {
-  if (value === undefined || value === null) return '';
-  const str = String(value);
-  if (
-    str.includes(',') ||
-    str.includes('"') ||
-    str.includes('\n') ||
-    str.includes('\r')
-  ) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function formatIsoTimestamp(ms: number | undefined): string {
-  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
-  try {
-    return new Date(ms).toISOString();
-  } catch {
-    return '';
-  }
 }
 
 const CSV_HEADERS = [
-  'mediaKey',
-  'dedupKey',
-  'fileName',
-  'timestamp',
-  'takenISO',
-  'creationTimestamp',
-  'uploadedISO',
-  'timezoneOffset',
-  'size',
-  'spaceTaken',
-  'takesUpSpace',
-  'isOriginalQuality',
-  'resWidth',
-  'resHeight',
-  'duration',
-  'isLivePhoto',
-  'isArchived',
-  'isFavorite',
-  'isOwned',
-  'isPartialUpload',
-  'lat',
-  'lng',
-  'locationName',
-  'descriptionShort',
-  'descriptionFull',
-  'sourceAlbumMediaKey',
-  'sourceAlbumTitle',
+  'mediaKey', 'dedupKey', 'fileName', 'timestamp', 'takenISO', 'creationTimestamp', 'uploadedISO',
+  'timezoneOffset', 'size', 'spaceTaken', 'takesUpSpace', 'isOriginalQuality', 'resWidth', 'resHeight',
+  'duration', 'isLivePhoto', 'isArchived', 'isFavorite', 'isOwned', 'isPartialUpload',
+  'lat', 'lng', 'locationName', 'descriptionShort', 'descriptionFull', 'sourceAlbumMediaKey', 'sourceAlbumTitle',
 ] as const;
 
-/**
- * Serializes `MediaItem[]` into an RFC 4180 compliant CSV string.
- */
 export function buildMetadataCsv(items: MediaItem[]): string {
-  const lines: string[] = [CSV_HEADERS.join(',')];
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const normalizedCoords = normalizeGeoCoordinates(item.geoLocation?.coordinates);
-    const lat = normalizedCoords ? normalizedCoords[0] : '';
-    const lng = normalizedCoords ? normalizedCoords[1] : '';
-
-    const row = [
-      item.mediaKey,
-      item.dedupKey,
-      item.fileName ?? '',
-      item.timestamp,
-      formatIsoTimestamp(item.timestamp),
-      item.creationTimestamp,
-      formatIsoTimestamp(item.creationTimestamp),
-      item.timezoneOffset ?? '',
-      item.size ?? '',
-      item.spaceTaken ?? '',
-      item.takesUpSpace ?? '',
-      item.isOriginalQuality ?? '',
-      item.resWidth ?? '',
-      item.resHeight ?? '',
-      item.duration ?? '',
-      item.isLivePhoto ?? '',
-      item.isArchived ?? '',
-      item.isFavorite ?? '',
-      item.isOwned ?? '',
-      item.isPartialUpload ?? '',
-      lat,
-      lng,
-      item.geoLocation?.name ?? '',
-      item.descriptionShort ?? '',
-      item.descriptionFull ?? '',
-      item.sourceAlbumMediaKey ?? '',
-      item.sourceAlbumTitle ?? '',
-    ];
-
-    lines.push(row.map(escapeCsvCell).join(','));
+  const lines = [CSV_HEADERS.join(',')];
+  for (const item of items) {
+    const coords = normalizeGeoCoordinates(item.geoLocation?.coordinates);
+    lines.push([
+      item.mediaKey, item.dedupKey, item.fileName ?? '', item.timestamp, formatIsoTimestamp(item.timestamp),
+      item.creationTimestamp, formatIsoTimestamp(item.creationTimestamp), item.timezoneOffset ?? '',
+      item.size ?? '', item.spaceTaken ?? '', item.takesUpSpace ?? '', item.isOriginalQuality ?? '',
+      item.resWidth ?? '', item.resHeight ?? '', item.duration ?? '', item.isLivePhoto ?? '',
+      item.isArchived ?? '', item.isFavorite ?? '', item.isOwned ?? '', item.isPartialUpload ?? '',
+      coords ? coords[0] : '', coords ? coords[1] : '', item.geoLocation?.name ?? '',
+      item.descriptionShort ?? '', item.descriptionFull ?? '', item.sourceAlbumMediaKey ?? '', item.sourceAlbumTitle ?? '',
+    ].map((c) => escapeCsvCell(c, false)).join(','));
   }
-
   return lines.join('\r\n');
 }
 
-/**
- * Serializes `MediaItem[]` into pretty-printed JSON.
- */
-export function buildMetadataJson(items: MediaItem[]): string {
-  return JSON.stringify(items, null, 2);
+export const buildMetadataJson = (items: MediaItem[]): string => JSON.stringify(items, null, 2);
+
+export function triggerBrowserDownload(fileName: string, content: string, mimeType: string): void {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') return;
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+  const a = document.createElement('a');
+  a.href = url; a.download = fileName; a.style.display = 'none';
+  (document.body ?? document.documentElement)?.appendChild(a);
+  try { a.click(); } finally { a.remove(); URL.revokeObjectURL?.(url); }
 }
 
-/**
- * Triggers a browser file download using a temporary Blob URL.
- * Safely no-ops in headless / Node test environments without a DOM.
- */
-export function triggerBrowserDownload(
-  fileName: string,
-  content: string,
-  mimeType: string
-): void {
-  if (
-    typeof document === 'undefined' ||
-    typeof Blob === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function'
-  ) {
-    return;
-  }
+export interface WakeLockSentinelLike { readonly released?: boolean; release(): Promise<void>; }
 
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.style.display = 'none';
-
-  const parent = document.body ?? document.documentElement;
-  parent?.appendChild(anchor);
-  try {
-    anchor.click();
-  } finally {
-    anchor.remove();
-    if (typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(url);
-    }
-  }
-}
-
-export interface WakeLockSentinelLike {
-  readonly released?: boolean;
-  release(): Promise<void>;
-}
-
-interface NavigatorWithWakeLock {
-  wakeLock?: {
-    request(type: 'screen'): Promise<WakeLockSentinelLike>;
-  };
-}
-
-/**
- * Safely requests a Screen Wake Lock on supporting desktop & mobile browsers.
- * Returns `null` without throwing if unsupported or denied.
- */
 export async function acquireWakeLock(): Promise<WakeLockSentinelLike | null> {
   if (typeof navigator === 'undefined') return null;
-  const nav = navigator as unknown as NavigatorWithWakeLock;
-  if (!nav.wakeLock || typeof nav.wakeLock.request !== 'function') {
-    return null;
-  }
-  try {
-    return await nav.wakeLock.request('screen');
-  } catch {
-    return null;
-  }
+  const wl = (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<WakeLockSentinelLike> } }).wakeLock;
+  if (!wl?.request) return null;
+  try { return await wl.request('screen'); } catch { return null; }
 }
 
-/**
- * Safely releases a previously acquired Wake Lock sentinel.
- */
-export async function releaseWakeLock(
-  lock: WakeLockSentinelLike | null | undefined
-): Promise<void> {
+export async function releaseWakeLock(lock: WakeLockSentinelLike | null | undefined): Promise<void> {
   if (!lock || lock.released) return;
-  try {
-    await lock.release();
-  } catch {
-    // Ignore errors when sentinel was already released by visibility change.
-  }
+  try { await lock.release(); } catch { /* already released */ }
 }
 
 export interface ActionExecutorDeps {
-  api: PhotosApiClient;
-  store?: LibraryIndexStore;
-  settings?: Partial<EngineSettings>;
-  account?: string;
-  isActive?: () => boolean;
-  onProgress?: (event: ProgressEvent) => void;
-  onLog?: (level: LogLevel, message: string) => void;
+  api: PhotosApiClient; store?: LibraryIndexStore; settings?: Partial<EngineSettings>; account?: string;
+  isActive?: () => boolean; onProgress?: (event: ProgressEvent) => void; onLog?: (level: LogLevel, message: string) => void;
 }
-
 export interface ActionExecutorRunParams {
-  actionId: ActionId;
-  source: Source;
-  items: MediaItem[];
-  targetAlbum?: Album;
-  newTargetAlbumName?: string;
-  geoParams?: GeoEditParams;
-  canaryOnly?: boolean;
-  preserveAlbumOrder?: boolean;
-  checkpointId?: string;
-  account?: string;
-  settings?: Partial<EngineSettings>;
-  isActive?: () => boolean;
-  onProgress?: (event: ProgressEvent) => void;
-  onLog?: (level: LogLevel, message: string) => void;
+  actionId: ActionId; source: Source; items: MediaItem[];
+  targetAlbum?: Album; newTargetAlbumName?: string; geoParams?: GeoEditParams;
+  canaryOnly?: boolean; preserveAlbumOrder?: boolean; checkpointId?: string;
+  account?: string; settings?: Partial<EngineSettings>;
+  isActive?: () => boolean; onProgress?: (event: ProgressEvent) => void; onLog?: (level: LogLevel, message: string) => void;
 }
-
 export interface OrderAlbumItemsOptions {
-  batchSize?: number;
-  isActive?: () => boolean;
-  onProgress?: (current: number, total: number) => void;
-  onLog?: (level: LogLevel, message: string) => void;
+  batchSize?: number; isActive?: () => boolean;
+  onProgress?: (current: number, total: number) => void; onLog?: (level: LogLevel, message: string) => void;
+}
+export interface OrderAlbumItemsResult { orderedCount: number; calls: number; stopped: boolean; }
+
+interface ExecState {
+  rejections: number; capExceeded: boolean; stopped: boolean;
+  applied: Set<string>; failed: Set<string>; notProcessed: Set<string>;
+  cpCompleted: Set<string>; cpFailed: Set<string>;
+}
+interface ChunkRunnerOpts<T> {
+  items: T[]; getKey: (item: T) => string; chunkSize: number; concurrency: number;
+  state: ExecState; isActive: () => boolean; executeChunk: (chunk: T[]) => Promise<void>;
+  onChunkSucceeded?: (chunk: T[]) => Promise<void> | void; onProgress?: (delta: number) => void;
+  onLog?: (level: LogLevel, msg: string) => void; label: string;
+  recordAsApplied?: boolean; succeededKeysOut?: Set<string>;
+}
+interface ActionCtx {
+  actionId: ActionId; workItems: MediaItem[]; params: ActionExecutorRunParams; settings: EngineSettings;
+  state: ExecState; isActive: () => boolean; onChunkSucceeded: () => Promise<void>;
+  onProgress: (delta: number) => void; onLog?: (level: LogLevel, msg: string) => void;
 }
 
-export interface OrderAlbumItemsResult {
-  orderedCount: number;
-  calls: number;
-  stopped: boolean;
-}
+const getMediaKey = (i: MediaItem): string => i.mediaKey;
 
-interface ExecutionState {
-  rejectionsWithoutSuccess: number;
-  capExceeded: boolean;
-  stopped: boolean;
-  appliedKeys: Set<string>;
-  failedKeys: Set<string>;
-  notProcessedKeys: Set<string>;
-  completedCheckpointKeys: Set<string>;
-  failedCheckpointKeys: Set<string>;
-}
-
-interface ChunkRunnerOptions<T> {
-  items: T[];
-  getKey: (item: T) => string;
-  chunkSize: number;
-  concurrency: number;
-  state: ExecutionState;
-  isActive: () => boolean;
-  executeChunk: (chunk: T[]) => Promise<void>;
-  onChunkSucceeded?: (chunk: T[]) => Promise<void> | void;
-  onProgress?: (delta: number) => void;
-  onLog?: (level: LogLevel, message: string) => void;
-  label: string;
-  recordAsApplied?: boolean;
-  succeededKeysOut?: Set<string>;
-}
-
-interface ActionContext {
-  actionId: ActionId;
-  workItems: MediaItem[];
-  params: ActionExecutorRunParams;
-  settings: EngineSettings;
-  state: ExecutionState;
-  isActive: () => boolean;
-  onChunkSucceeded: () => Promise<void>;
-  onProgress: (delta: number) => void;
-  onLog?: (level: LogLevel, message: string) => void;
-}
-
-const getMediaKey = (item: MediaItem): string => item.mediaKey;
-
-export function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function markNotProcessed<T>(
-  state: ExecutionState,
-  items: readonly T[],
-  getKey: (item: T) => string
-): void {
-  for (const item of items) {
-    const key = getKey(item);
-    if (!state.appliedKeys.has(key) && !state.failedKeys.has(key)) {
-      state.notProcessedKeys.add(key);
-    }
+function markNotProcessed<T>(state: ExecState, items: readonly T[], getKey: (item: T) => string): void {
+  for (const it of items) {
+    const k = getKey(it);
+    if (!state.applied.has(k) && !state.failed.has(k)) state.notProcessed.add(k);
   }
 }
 
-function recordRejection(
-  state: ExecutionState,
-  onLog?: (level: LogLevel, message: string) => void,
-  capMessage?: string
-): boolean {
-  state.rejectionsWithoutSuccess++;
-  if (state.rejectionsWithoutSuccess >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
-    if (!state.capExceeded) {
-      state.capExceeded = true;
-      if (capMessage) onLog?.('error', capMessage);
-    }
+function recordRejection(state: ExecState, onLog?: (l: LogLevel, m: string) => void, msg?: string): boolean {
+  if (++state.rejections >= MAX_REJECTIONS_WITHOUT_SUCCESS) {
+    if (!state.capExceeded) { state.capExceeded = true; if (msg) onLog?.('error', msg); }
     return true;
   }
   return false;
 }
 
 async function runChunkPool<T>(
-  chunks: T[][],
-  concurrency: number,
-  state: ExecutionState,
-  isActive: () => boolean,
-  getKey: (item: T) => string,
-  processChunk: (chunk: T[]) => Promise<void>
+  chunks: T[][], concurrency: number, state: ExecState, isActive: () => boolean,
+  getKey: (item: T) => string, processChunk: (chunk: T[]) => Promise<void>
 ): Promise<void> {
   let nextIdx = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), chunks.length);
-
-  const worker = async (): Promise<void> => {
+  const count = Math.min(Math.max(1, concurrency), chunks.length);
+  await Promise.all(Array.from({ length: count }, async () => {
     while (nextIdx < chunks.length) {
-      if (!isActive()) {
-        state.stopped = true;
-        break;
-      }
-      if (state.stopped || state.capExceeded) {
-        break;
-      }
-      const idx = nextIdx++;
-      await processChunk(chunks[idx]);
+      if (!isActive()) { state.stopped = true; break; }
+      if (state.stopped || state.capExceeded) break;
+      await processChunk(chunks[nextIdx++]);
     }
-  };
-
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  // Mark any chunks that were never started as notProcessed.
-  while (nextIdx < chunks.length) {
-    markNotProcessed(state, chunks[nextIdx++], getKey);
-  }
+  }));
+  while (nextIdx < chunks.length) markNotProcessed(state, chunks[nextIdx++], getKey);
 }
 
-const SIMPLE_BATCH_DISPATCH: Partial<
-  Record<
-    ActionId,
-    (api: PhotosApiClient, dedupKeys: string[], geoParams?: GeoEditParams) => Promise<unknown>
-  >
-> = {
-  toTrash: (api, keys) => api.moveItemsToTrash(keys),
-  restoreTrash: (api, keys) => api.restoreFromTrash(keys),
-  toArchive: (api, keys) => api.setArchive(keys, true),
-  unArchive: (api, keys) => api.setArchive(keys, false),
-  toFavorite: (api, keys) => api.setFavorite(keys, true),
-  unFavorite: (api, keys) => api.setFavorite(keys, false),
-  lock: (api, keys) => api.moveToLockedFolder(keys),
-  unLock: (api, keys) => api.removeFromLockedFolder(keys),
-  deleteGeoData: (api, keys) => api.deleteItemGeoData(keys),
-  setGeoData: (api, keys, geo) => {
-    if (!geo) throw new Error('setGeoData requires geoParams.');
-    return api.setItemGeoData(
-      keys,
-      geo.center,
-      geo.visible1,
-      geo.visible2,
-      geo.scale,
-      geo.gMapsPlaceId
-    );
+const SIMPLE_DISPATCH: Partial<Record<ActionId, (api: PhotosApiClient, keys: string[], geo?: GeoEditParams) => Promise<unknown>>> = {
+  toTrash: (api, k) => api.moveItemsToTrash(k),
+  restoreTrash: (api, k) => api.restoreFromTrash(k),
+  toArchive: (api, k) => api.setArchive(k, true),
+  unArchive: (api, k) => api.setArchive(k, false),
+  toFavorite: (api, k) => api.setFavorite(k, true),
+  unFavorite: (api, k) => api.setFavorite(k, false),
+  lock: (api, k) => api.moveToLockedFolder(k),
+  unLock: (api, k) => api.removeFromLockedFolder(k),
+  deleteGeoData: (api, k) => api.deleteItemGeoData(k),
+  setGeoData: (api, k, g) => {
+    if (!g) throw new Error('setGeoData requires geoParams.');
+    return api.setItemGeoData(k, g.center, g.visible1, g.visible2, g.scale, g.gMapsPlaceId);
   },
 };
 
-function splitIntoChunks<T>(items: T[], chunkSize: number): T[][] {
-  const safeSize = Math.max(1, Math.floor(chunkSize));
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += safeSize) {
-    chunks.push(items.slice(i, i + safeSize));
-  }
-  return chunks;
+function overflowAlbumTitle(base: string, step: number): string {
+  const t = base.trim() || 'Album';
+  const m = t.match(/^(.*)\s+\((\d+)\)$/);
+  return m ? `${m[1].trim() || 'Album'} (${Number.parseInt(m[2], 10) + step})` : `${t} (${step + 1})`;
 }
 
-function getOverflowAlbumTitle(baseTitle: string, overflowStep: number): string {
-  const trimmed = baseTitle.trim() || 'Album';
-  const match = trimmed.match(/^(.*)\s+\((\d+)\)$/);
-  if (match) {
-    const root = match[1].trim() || 'Album';
-    const baseNum = Number.parseInt(match[2], 10);
-    return `${root} (${baseNum + overflowStep})`;
-  }
-  return `${trimmed} (${overflowStep + 1})`;
-}
-
-function formatExportTimestamp(): string {
-  const now = new Date();
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-function normalizeTimezoneSeconds(rawOffset: number | undefined): number {
-  if (typeof rawOffset !== 'number' || !Number.isFinite(rawOffset)) return 0;
-  // Google Photos MediaItem.timezoneOffset is in milliseconds (e.g., 3600000 for +01:00),
-  // whereas DaSgWe expects seconds (<= 86400). Convert ms -> sec when magnitude > 86400.
-  if (Math.abs(rawOffset) > 86_400) {
-    return Math.round(rawOffset / 1000);
-  }
-  return Math.round(rawOffset);
-}
-
-/**
- * Executes bulk Google Photos mutations with bounded concurrency, recursive
- * bisection on API rejections, shared rejection circuit-breaker, resumable
- * IndexedDB checkpoints, 20k album auto-overflow, batched `QD9nKf` ordering,
- * multiplexed per-item RPCs, and canary mode.
- */
+/** Bulk Google Photos action executor with recursive bisection, checkpoints, 20k album overflow & canary mode. */
 export class ActionExecutor {
-  private readonly api: PhotosApiClient;
-  private readonly store?: LibraryIndexStore;
   private readonly defaultSettings: EngineSettings;
   private readonly defaultAccount: string;
   private readonly defaultIsActive: () => boolean;
-  private readonly defaultOnProgress?: (event: ProgressEvent) => void;
-  private readonly defaultOnLog?: (level: LogLevel, message: string) => void;
 
-  constructor(deps: ActionExecutorDeps) {
-    this.api = deps.api;
-    this.store = deps.store;
+  constructor(private readonly deps: ActionExecutorDeps) {
     this.defaultSettings = { ...DEFAULT_ENGINE_SETTINGS, ...deps.settings };
     this.defaultAccount = deps.account ?? 'default';
     this.defaultIsActive = deps.isActive ?? (() => true);
-    this.defaultOnProgress = deps.onProgress;
-    this.defaultOnLog = deps.onLog;
   }
 
-  /**
-   * Batches `QD9nKf` (`setAlbumItemOrder`) in chunks of up to 500 keys using
-   * `insertAfter` chaining rather than one RPC per item.
-   */
-  async orderAlbumItems(
-    albumMediaKey: string,
-    orderedItemKeys: string[],
-    options?: OrderAlbumItemsOptions
-  ): Promise<OrderAlbumItemsResult> {
-    if (orderedItemKeys.length <= 1) {
-      return { orderedCount: orderedItemKeys.length, calls: 0, stopped: false };
-    }
-
-    const batchSize = Math.max(
-      1,
-      Math.min(ALBUM_ORDER_BATCH_SIZE, options?.batchSize ?? ALBUM_ORDER_BATCH_SIZE)
-    );
+  async orderAlbumItems(albumKey: string, keys: string[], options?: OrderAlbumItemsOptions): Promise<OrderAlbumItemsResult> {
+    if (keys.length <= 1) return { orderedCount: keys.length, calls: 0, stopped: false };
+    const batchSize = Math.max(1, Math.min(ALBUM_ORDER_BATCH_SIZE, options?.batchSize ?? ALBUM_ORDER_BATCH_SIZE));
     const isActive = options?.isActive ?? this.defaultIsActive;
-    const onLog = options?.onLog ?? this.defaultOnLog;
+    const onLog = options?.onLog ?? this.deps.onLog;
+    let calls = 0, orderedCount = 0, insertAfter: string | null = null;
 
-    let calls = 0;
-    let orderedCount = 0;
-    let insertAfter: string | undefined;
-
-    for (let offset = 0; offset < orderedItemKeys.length; offset += batchSize) {
+    for (let i = 0; i < keys.length; i += batchSize) {
       if (!isActive()) {
-        onLog?.('warn', `Album ordering stopped after ${orderedCount}/${orderedItemKeys.length} items.`);
+        onLog?.('warn', `Album ordering stopped after ${orderedCount}/${keys.length} items.`);
         return { orderedCount, calls, stopped: true };
       }
-
-      const chunk = orderedItemKeys.slice(offset, offset + batchSize);
-      await this.api.setAlbumItemOrder(albumMediaKey, chunk, insertAfter ?? null);
-      calls++;
-      orderedCount += chunk.length;
-      insertAfter = chunk[chunk.length - 1];
-      options?.onProgress?.(orderedCount, orderedItemKeys.length);
+      const chunk = keys.slice(i, i + batchSize);
+      await this.deps.api.setAlbumItemOrder(albumKey, chunk, insertAfter);
+      calls++; orderedCount += chunk.length; insertAfter = chunk[chunk.length - 1];
+      options?.onProgress?.(orderedCount, keys.length);
     }
-
-    onLog?.(
-      'info',
-      `Ordered ${orderedCount} album items in ${calls} batched QD9nKf RPC call${calls === 1 ? '' : 's'}.`
-    );
+    onLog?.('info', `Ordered ${orderedCount} album items in ${calls} batched QD9nKf RPC call${calls === 1 ? '' : 's'}.`);
     return { orderedCount, calls, stopped: false };
   }
 
-  /**
-   * Executes an action on the provided `items`.
-   */
   async execute(params: ActionExecutorRunParams): Promise<JobSummary> {
     const startMs = Date.now();
     const { actionId, source } = params;
-    const settings: EngineSettings = {
-      ...this.defaultSettings,
-      ...params.settings,
-    };
+    const settings: EngineSettings = { ...this.defaultSettings, ...params.settings };
     const account = params.account ?? this.defaultAccount;
     const isActive = params.isActive ?? this.defaultIsActive;
-    const onProgress = params.onProgress ?? this.defaultOnProgress;
-    const onLog = params.onLog ?? this.defaultOnLog;
+    const onProgress = params.onProgress ?? this.deps.onProgress;
+    const onLog = params.onLog ?? this.deps.onLog;
     const canary = Boolean(params.canaryOnly);
-
     const matchedCount = params.items.length;
-    const initialWorkingItems =
-      canary && params.items.length > 0 ? [params.items[0]] : [...params.items];
+    const initialItems = canary && matchedCount > 0 ? [params.items[0]] : [...params.items];
 
-    if (initialWorkingItems.length === 0) {
-      return {
-        actionId,
-        source,
-        matchedCount: 0,
-        appliedCount: 0,
-        failedCount: 0,
-        notProcessedCount: 0,
-        stopped: false,
-        canary,
-        elapsedMs: Date.now() - startMs,
-        failedKeys: [],
-        notProcessedKeys: [],
-      };
+    if (initialItems.length === 0) {
+      return { actionId, source, matchedCount: 0, appliedCount: 0, failedCount: 0, notProcessedCount: 0, stopped: false, canary, elapsedMs: Date.now() - startMs, failedKeys: [], notProcessedKeys: [] };
     }
 
-    // Read-only export actions bypass Trash/Locked prep and checkpoints.
     if (READ_ONLY_ACTIONS.has(actionId)) {
-      return this.executeExportAction(
-        actionId,
-        source,
-        initialWorkingItems,
-        matchedCount,
-        canary,
-        startMs,
-        onProgress,
-        onLog
-      );
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+      const isJson = actionId === 'exportJson';
+      const fileName = `google-photos-metadata-${stamp}.${isJson ? 'json' : 'csv'}`;
+      triggerBrowserDownload(fileName, isJson ? buildMetadataJson(initialItems) : buildMetadataCsv(initialItems), isJson ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8');
+      onLog?.('success', `Exported ${initialItems.length} item(s) to ${fileName}.`);
+      const elapsedMs = Date.now() - startMs;
+      onProgress?.({ phase: 'action', current: initialItems.length, total: initialItems.length, message: `Exported ${initialItems.length} items`, elapsedMs });
+      return { actionId, source, matchedCount, appliedCount: initialItems.length, failedCount: 0, notProcessedCount: 0, stopped: false, canary, elapsedMs, failedKeys: [], notProcessedKeys: [] };
     }
 
-    const state: ExecutionState = {
-      rejectionsWithoutSuccess: 0,
-      capExceeded: false,
-      stopped: false,
-      appliedKeys: new Set<string>(),
-      failedKeys: new Set<string>(),
-      notProcessedKeys: new Set<string>(),
-      completedCheckpointKeys: new Set<string>(),
-      failedCheckpointKeys: new Set<string>(),
+    const state: ExecState = {
+      rejections: 0, capExceeded: false, stopped: false,
+      applied: new Set(), failed: new Set(), notProcessed: new Set(),
+      cpCompleted: new Set(), cpFailed: new Set(),
     };
 
-    // Load checkpoint if configured (skip checkpointing in canary mode).
-    const useCheckpoint = Boolean(this.store && params.checkpointId && !canary);
-    let checkpointCreatedAt = startMs;
-    let workItems = initialWorkingItems;
+    const useCp = Boolean(this.deps.store && params.checkpointId && !canary);
+    let cpCreatedAt = startMs;
+    let workItems = initialItems;
 
-    if (useCheckpoint && this.store && params.checkpointId) {
-      const existing = await this.store.getCheckpoint(params.checkpointId);
+    if (useCp && this.deps.store && params.checkpointId) {
+      const existing = await this.deps.store.getCheckpoint(params.checkpointId);
       if (existing && existing.actionId === actionId && existing.source === source) {
-        checkpointCreatedAt = existing.createdAt;
-        for (const k of existing.completedKeys) {
-          state.completedCheckpointKeys.add(k);
-        }
-        const beforeLen = workItems.length;
-        workItems = workItems.filter(
-          (item) => !state.completedCheckpointKeys.has(item.mediaKey)
-        );
-        const skipped = beforeLen - workItems.length;
-        if (skipped > 0) {
-          onLog?.(
-            'info',
-            `Resumed checkpoint "${params.checkpointId}": skipping ${skipped} already-completed item${skipped === 1 ? '' : 's'}.`
-          );
-        }
+        cpCreatedAt = existing.createdAt;
+        for (const k of existing.completedKeys) state.cpCompleted.add(k);
+        const before = workItems.length;
+        workItems = workItems.filter((it) => !state.cpCompleted.has(it.mediaKey));
+        const skipped = before - workItems.length;
+        if (skipped > 0) onLog?.('info', `Resumed checkpoint "${params.checkpointId}": skipping ${skipped} already-completed item${skipped === 1 ? '' : 's'}.`);
       }
     }
 
-    const persistCheckpoint = async (): Promise<void> => {
-      if (!useCheckpoint || !this.store || !params.checkpointId) return;
-      const checkpoint: JobCheckpoint = {
-        id: params.checkpointId,
-        account,
-        actionId,
-        source,
-        createdAt: checkpointCreatedAt,
-        updatedAt: Date.now(),
-        totalKeys: initialWorkingItems.length,
-        completedKeys: Array.from(state.completedCheckpointKeys),
-        failedKeys: Array.from(state.failedCheckpointKeys),
-        cursorIndex: state.completedCheckpointKeys.size,
+    const persistCp = async (): Promise<void> => {
+      if (!useCp || !this.deps.store || !params.checkpointId) return;
+      const cp: JobCheckpoint = {
+        id: params.checkpointId, account, actionId, source, createdAt: cpCreatedAt, updatedAt: Date.now(),
+        totalKeys: initialItems.length, completedKeys: Array.from(state.cpCompleted), failedKeys: Array.from(state.cpFailed),
+        cursorIndex: state.cpCompleted.size,
       };
-      await this.store.saveCheckpoint(checkpoint);
+      await this.deps.store.saveCheckpoint(cp);
     };
 
-    let progressProcessed = 0;
+    let processed = 0;
     const totalToProcess = workItems.length;
-    const reportProgress = (delta: number, message: string): void => {
-      progressProcessed += delta;
+    const reportProgress = (delta: number): void => {
+      processed += delta;
       const elapsedMs = Date.now() - startMs;
-      const itemsPerSec =
-        elapsedMs > 0 ? Math.round((progressProcessed / elapsedMs) * 1000) : undefined;
-      onProgress?.({
-        phase: 'action',
-        current: Math.min(progressProcessed, totalToProcess),
-        total: totalToProcess,
-        message,
-        elapsedMs,
-        itemsPerSec,
-      });
+      onProgress?.({ phase: 'action', current: Math.min(processed, totalToProcess), total: totalToProcess, message: actionId, elapsedMs, itemsPerSec: elapsedMs > 0 ? Math.round((processed / elapsedMs) * 1000) : undefined });
     };
 
-    if (workItems.length === 0) {
-      return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
-    }
+    if (workItems.length === 0) return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
+    if (!isActive()) { state.stopped = true; markNotProcessed(state, workItems, getMediaKey); return this.buildSummary(actionId, source, matchedCount, canary, startMs, state); }
 
-    // Check stop before prep or main action.
-    if (!isActive()) {
-      state.stopped = true;
-      markNotProcessed(state, workItems, getMediaKey);
-      return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
-    }
-
-    // Run preparatory action if source is Trash or Locked Folder.
     const prep = getPrepAction(actionId, source);
     if (prep) {
-      onLog?.(
-        'info',
-        `Running preparatory action "${prep.label}" on ${workItems.length} item${workItems.length === 1 ? '' : 's'}...`
-      );
-      const prepSucceeded = new Set<string>();
-      const prepChunkSize =
-        prep.id === 'unLock' ? settings.lockedFolderOpSize : settings.operationSize;
-
+      onLog?.('info', `Running preparatory action "${prep.label}" on ${workItems.length} item${workItems.length === 1 ? '' : 's'}...`);
+      const prepOk = new Set<string>();
       await this.runConcurrentChunks({
-        items: workItems,
-        getKey: getMediaKey,
-        chunkSize: prepChunkSize,
-        concurrency: settings.maxConcurrentBatchApiReq,
-        state,
-        isActive,
+        items: workItems, getKey: getMediaKey,
+        chunkSize: prep.id === 'unLock' ? settings.lockedFolderOpSize : settings.operationSize,
+        concurrency: settings.maxConcurrentBatchApiReq, state, isActive, onLog,
+        label: `Prep (${prep.label})`, recordAsApplied: false, succeededKeysOut: prepOk,
         executeChunk: async (chunk) => {
-          const dedupKeys = chunk.map((item) => item.dedupKey);
-          if (prep.id === 'restoreTrash') {
-            await this.api.restoreFromTrash(dedupKeys);
-          } else {
-            await this.api.removeFromLockedFolder(dedupKeys);
-          }
+          const keys = chunk.map((i) => i.dedupKey);
+          if (prep.id === 'restoreTrash') await this.deps.api.restoreFromTrash(keys);
+          else await this.deps.api.removeFromLockedFolder(keys);
         },
-        onLog,
-        label: `Prep (${prep.label})`,
-        recordAsApplied: false,
-        succeededKeysOut: prepSucceeded,
       });
-
-      // Only items whose prep succeeded proceed to the main action.
-      workItems = workItems.filter((item) => prepSucceeded.has(item.mediaKey));
-
+      workItems = workItems.filter((it) => prepOk.has(it.mediaKey));
       if (workItems.length === 0 || state.stopped || state.capExceeded || !isActive()) {
         if (!isActive()) state.stopped = true;
         markNotProcessed(state, workItems, getMediaKey);
-        await persistCheckpoint();
+        await persistCp();
         return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
       }
     }
 
-    const ctx: ActionContext = {
-      actionId,
-      workItems,
-      params,
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded: persistCheckpoint,
-      onProgress: (delta) => reportProgress(delta, `${actionId}`),
-      onLog,
-    };
+    const ctx: ActionCtx = { actionId, workItems, params, settings, state, isActive, onChunkSucceeded: persistCp, onProgress: reportProgress, onLog };
 
-    // Dispatch main action.
-    switch (actionId) {
-      case 'toTrash':
-      case 'restoreTrash':
-      case 'toArchive':
-      case 'unArchive':
-      case 'toFavorite':
-      case 'unFavorite':
-      case 'lock':
-      case 'unLock':
-      case 'deleteGeoData':
-      case 'setGeoData':
-        await this.executeSimpleBatchAction(ctx);
-        break;
-
-      case 'toExistingAlbum':
-      case 'toNewAlbum':
-        await this.executeAlbumAddAction(ctx);
-        break;
-
-      case 'removeFromAlbum':
-        await this.executeRemoveFromAlbum(ctx);
-        break;
-
-      case 'copyDescFromOther':
-        await this.executeCopyDescFromOther(ctx);
-        break;
-
-      case 'setDateFromFilename':
-        await this.executeSetDateFromFilename(ctx);
-        break;
-
-      default:
-        throw new Error(`Unsupported action: ${String(actionId)}`);
+    if (SIMPLE_DISPATCH[actionId]) {
+      const handler = SIMPLE_DISPATCH[actionId]!;
+      if (actionId === 'setGeoData' && !params.geoParams) throw new Error('setGeoData requires geoParams.');
+      await this.runConcurrentChunks({
+        items: workItems, getKey: getMediaKey,
+        chunkSize: actionId === 'lock' || actionId === 'unLock' ? settings.lockedFolderOpSize : settings.operationSize,
+        concurrency: settings.maxConcurrentBatchApiReq, state, isActive, onChunkSucceeded: persistCp, onProgress: reportProgress, onLog, label: actionId,
+        executeChunk: async (chunk) => { await handler(this.deps.api, chunk.map((i) => i.dedupKey), params.geoParams); },
+      });
+    } else if (actionId === 'toExistingAlbum' || actionId === 'toNewAlbum') {
+      await this.executeAlbumAdd(ctx);
+    } else if (actionId === 'removeFromAlbum') {
+      await this.executeRemoveFromAlbum(ctx);
+    } else if (actionId === 'copyDescFromOther') {
+      await this.executeCopyDesc(ctx);
+    } else if (actionId === 'setDateFromFilename') {
+      await this.executeSetDateFromFilename(ctx);
+    } else {
+      throw new Error(`Unsupported action: ${String(actionId)}`);
     }
 
     return this.buildSummary(actionId, source, matchedCount, canary, startMs, state);
   }
 
-  private executeExportAction(
-    actionId: ActionId,
-    source: Source,
-    workingItems: MediaItem[],
-    matchedCount: number,
-    canary: boolean,
-    startMs: number,
-    onProgress?: (event: ProgressEvent) => void,
-    onLog?: (level: LogLevel, message: string) => void
-  ): JobSummary {
-    const stamp = formatExportTimestamp();
-    const isJson = actionId === 'exportJson';
-    const content = isJson ? buildMetadataJson(workingItems) : buildMetadataCsv(workingItems);
-    const fileName = `google-photos-metadata-${stamp}.${isJson ? 'json' : 'csv'}`;
-    triggerBrowserDownload(
-      fileName,
-      content,
-      isJson ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8'
-    );
-    onLog?.('success', `Exported ${workingItems.length} item(s) to ${fileName}.`);
+  private async executeAlbumAdd(ctx: ActionCtx): Promise<void> {
+    const { actionId, workItems, params: { targetAlbum, newTargetAlbumName, preserveAlbumOrder }, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
+    if (actionId === 'toNewAlbum' && !asTrimmedString(newTargetAlbumName)) throw new Error('toNewAlbum requires a non-empty newTargetAlbumName.');
+    if (actionId === 'toExistingAlbum' && !asTrimmedString(targetAlbum?.mediaKey)) throw new Error('toExistingAlbum requires targetAlbum with a valid mediaKey.');
 
-    const elapsedMs = Date.now() - startMs;
-    onProgress?.({
-      phase: 'action',
-      current: workingItems.length,
-      total: workingItems.length,
-      message: `Exported ${workingItems.length} items`,
-      elapsedMs,
-    });
-
-    return {
-      actionId,
-      source,
-      matchedCount,
-      appliedCount: workingItems.length,
-      failedCount: 0,
-      notProcessedCount: 0,
-      stopped: false,
-      canary,
-      elapsedMs,
-      failedKeys: [],
-      notProcessedKeys: [],
-    };
-  }
-
-  private async executeSimpleBatchAction(ctx: ActionContext): Promise<void> {
-    const {
-      actionId,
-      workItems,
-      params: { geoParams },
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-    } = ctx;
-
-    if (actionId === 'setGeoData' && !geoParams) {
-      throw new Error('setGeoData requires geoParams.');
-    }
-
-    const handler = SIMPLE_BATCH_DISPATCH[actionId];
-    if (!handler) {
-      throw new Error(`Unexpected batch action: ${actionId}`);
-    }
-
-    const chunkSize =
-      actionId === 'lock' || actionId === 'unLock'
-        ? settings.lockedFolderOpSize
-        : settings.operationSize;
-
-    await this.runConcurrentChunks({
-      items: workItems,
-      getKey: getMediaKey,
-      chunkSize,
-      concurrency: settings.maxConcurrentBatchApiReq,
-      state,
-      isActive,
-      executeChunk: async (chunk) => {
-        await handler(
-          this.api,
-          chunk.map((item) => item.dedupKey),
-          geoParams
-        );
-      },
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-      label: actionId,
-    });
-  }
-
-  private async executeAlbumAddAction(ctx: ActionContext): Promise<void> {
-    const {
-      actionId,
-      workItems,
-      params: { targetAlbum, newTargetAlbumName },
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-    } = ctx;
-    const preserveAlbumOrder = Boolean(ctx.params.preserveAlbumOrder);
-
-    if (actionId === 'toNewAlbum' && !isNonEmptyString(newTargetAlbumName)) {
-      throw new Error('toNewAlbum requires a non-empty newTargetAlbumName.');
-    }
-    if (actionId === 'toExistingAlbum' && !isNonEmptyString(targetAlbum?.mediaKey)) {
-      throw new Error('toExistingAlbum requires targetAlbum with a valid mediaKey.');
-    }
-
-    const baseTitle =
-      actionId === 'toNewAlbum'
-        ? (newTargetAlbumName as string).trim()
-        : (targetAlbum?.title?.trim() || 'Album');
-
-    // Partition items into <= 20,000-item album buckets.
-    interface AlbumSegment {
-      albumMediaKey?: string;
-      title: string;
-      isShared: boolean;
-      items: MediaItem[];
-    }
-
-    const segments: AlbumSegment[] = [];
-    let offset = 0;
-    let overflowStep = 0;
+    const baseTitle = actionId === 'toNewAlbum' ? newTargetAlbumName!.trim() : (targetAlbum?.title?.trim() || 'Album');
+    const segments: Array<{ albumKey?: string; title: string; isShared: boolean; items: MediaItem[] }> = [];
+    let offset = 0, step = 0;
 
     if (actionId === 'toExistingAlbum' && targetAlbum) {
-      const existingCount = Math.max(0, targetAlbum.itemCount ?? 0);
-      const remainingCapacity = Math.max(0, ALBUM_MAX_ITEMS - existingCount);
-      if (remainingCapacity > 0) {
-        const firstSlice = workItems.slice(0, remainingCapacity);
-        segments.push({
-          albumMediaKey: targetAlbum.mediaKey,
-          title: baseTitle,
-          isShared: Boolean(targetAlbum.isShared),
-          items: firstSlice,
-        });
-        offset = firstSlice.length;
+      const cap = Math.max(0, ALBUM_MAX_ITEMS - Math.max(0, targetAlbum.itemCount ?? 0));
+      if (cap > 0) {
+        const slice = workItems.slice(0, cap);
+        segments.push({ albumKey: targetAlbum.mediaKey, title: baseTitle, isShared: Boolean(targetAlbum.isShared), items: slice });
+        offset = slice.length;
       }
-      overflowStep = 1;
+      step = 1;
     }
-
     while (offset < workItems.length) {
       const slice = workItems.slice(offset, offset + ALBUM_MAX_ITEMS);
-      const title =
-        actionId === 'toNewAlbum' && overflowStep === 0
-          ? baseTitle
-          : getOverflowAlbumTitle(baseTitle, overflowStep);
-      segments.push({
-        title,
-        isShared: false,
-        items: slice,
-      });
-      offset += slice.length;
-      overflowStep++;
+      segments.push({ title: actionId === 'toNewAlbum' && step === 0 ? baseTitle : overflowAlbumTitle(baseTitle, step), isShared: false, items: slice });
+      offset += slice.length; step++;
     }
 
-    for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-      const segment = segments[segIdx];
-
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s];
       if (!isActive() || state.stopped || state.capExceeded) {
         if (!isActive()) state.stopped = true;
-        for (let r = segIdx; r < segments.length; r++) {
-          markNotProcessed(state, segments[r].items, getMediaKey);
-        }
+        for (let r = s; r < segments.length; r++) markNotProcessed(state, segments[r].items, getMediaKey);
         break;
       }
-
-      let albumMediaKey = segment.albumMediaKey;
-      if (!albumMediaKey) {
-        onLog?.('info', `Creating album "${segment.title}" for ${segment.items.length} item(s)...`);
-        albumMediaKey = await this.api.createAlbum(segment.title);
+      let albumKey = seg.albumKey;
+      if (!albumKey) {
+        onLog?.('info', `Creating album "${seg.title}" for ${seg.items.length} item(s)...`);
+        albumKey = await this.deps.api.createAlbum(seg.title);
       }
-
       if (!isActive()) {
         state.stopped = true;
-        for (let r = segIdx; r < segments.length; r++) {
-          markNotProcessed(state, segments[r].items, getMediaKey);
-        }
+        for (let r = s; r < segments.length; r++) markNotProcessed(state, segments[r].items, getMediaKey);
         break;
       }
 
-      const returnedKeyByItem = new Map<string, string>();
-
+      const returnedKeys = new Map<string, string>();
       await this.runConcurrentChunks({
-        items: segment.items,
-        getKey: (item) => item.mediaKey,
-        chunkSize: settings.operationSize,
-        concurrency: settings.maxConcurrentBatchApiReq,
-        state,
-        isActive,
+        items: seg.items, getKey: getMediaKey, chunkSize: settings.operationSize, concurrency: settings.maxConcurrentBatchApiReq,
+        state, isActive, onChunkSucceeded, onProgress, onLog, label: `${actionId} (${seg.title})`,
         executeChunk: async (chunk) => {
-          const mediaKeys = chunk.map((item) => item.mediaKey);
-          const result = segment.isShared
-            ? await this.api.addItemsToSharedAlbum(mediaKeys, albumMediaKey)
-            : await this.api.addItemsToAlbum(mediaKeys, albumMediaKey);
-
-          if (Array.isArray(result) && result.length === chunk.length) {
-            for (let i = 0; i < chunk.length; i++) {
-              const returnedKey = result[i];
-              if (typeof returnedKey === 'string' && returnedKey.length > 0) {
-                returnedKeyByItem.set(chunk[i].mediaKey, returnedKey);
-              }
-            }
+          const keys = chunk.map(getMediaKey);
+          const res = seg.isShared ? await this.deps.api.addItemsToSharedAlbum(keys, albumKey) : await this.deps.api.addItemsToAlbum(keys, albumKey);
+          if (Array.isArray(res) && res.length === chunk.length) {
+            chunk.forEach((it, idx) => { if (typeof res[idx] === 'string' && res[idx]) returnedKeys.set(it.mediaKey, res[idx]); });
           }
         },
-        onChunkSucceeded,
-        onProgress,
-        onLog,
-        label: `${actionId} (${segment.title})`,
       });
 
       if (preserveAlbumOrder && isActive() && !state.stopped && !state.capExceeded) {
-        const appliedSegmentItems = segment.items.filter((item) =>
-          state.appliedKeys.has(item.mediaKey)
-        );
-        if (appliedSegmentItems.length > 1) {
-          let orderedKeys: string[];
-          if (returnedKeyByItem.size === appliedSegmentItems.length) {
-            orderedKeys = appliedSegmentItems.map(
-              (item) => returnedKeyByItem.get(item.mediaKey) ?? item.mediaKey
-            );
-          } else {
-            orderedKeys = await this.resolveAlbumScopedOrderKeys(
-              albumMediaKey,
-              appliedSegmentItems,
-              isActive
-            );
-          }
-
-          if (orderedKeys.length > 1 && isActive()) {
-            const orderRes = await this.orderAlbumItems(albumMediaKey, orderedKeys, {
-              isActive,
-              onLog,
-            });
-            if (orderRes.stopped) {
-              state.stopped = true;
-            }
+        const applied = seg.items.filter((it) => state.applied.has(it.mediaKey));
+        if (applied.length > 1) {
+          const ordered = returnedKeys.size === applied.length
+            ? applied.map((it) => returnedKeys.get(it.mediaKey) ?? it.mediaKey)
+            : await this.resolveAlbumOrderKeys(albumKey, applied, isActive);
+          if (ordered.length > 1 && isActive() && (await this.orderAlbumItems(albumKey, ordered, { isActive, onLog })).stopped) {
+            state.stopped = true;
           }
         }
       }
     }
   }
 
-  private async resolveAlbumScopedOrderKeys(
-    albumMediaKey: string,
-    desiredItems: MediaItem[],
-    isActive: () => boolean
-  ): Promise<string[]> {
-    const dedupToAlbumKey = new Map<string, string>();
+  private async resolveAlbumOrderKeys(albumKey: string, items: MediaItem[], isActive: () => boolean): Promise<string[]> {
+    const map = new Map<string, string>();
     let pageId: string | undefined;
-
     try {
       do {
         if (!isActive()) break;
-        const page = await this.api.getAlbumPage(albumMediaKey, pageId ?? null);
-        if (page?.items) {
-          for (const albumItem of page.items) {
-            if (albumItem.dedupKey && albumItem.mediaKey && !dedupToAlbumKey.has(albumItem.dedupKey)) {
-              dedupToAlbumKey.set(albumItem.dedupKey, albumItem.mediaKey);
-            }
-          }
-        }
+        const page = await this.deps.api.getAlbumPage(albumKey, pageId ?? null);
+        for (const it of page?.items ?? []) if (it.dedupKey && it.mediaKey && !map.has(it.dedupKey)) map.set(it.dedupKey, it.mediaKey);
         pageId = page?.nextPageId;
       } while (pageId);
-    } catch {
-      // Fallback to original mediaKeys if album page fetch is unavailable.
-    }
-
-    return desiredItems.map(
-      (item) => dedupToAlbumKey.get(item.dedupKey) ?? item.mediaKey
-    );
+    } catch { /* fallback to library keys */ }
+    return items.map((it) => map.get(it.dedupKey) ?? it.mediaKey);
   }
 
-  private async executeRemoveFromAlbum(ctx: ActionContext): Promise<void> {
-    const {
-      workItems,
-      params: { targetAlbum: fallbackAlbum },
-      settings,
-      state,
-      isActive,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-    } = ctx;
-
-    interface AlbumGroup {
-      albumMediaKey: string;
-      isShared: boolean;
-      items: MediaItem[];
-    }
-
-    const groups = new Map<string, AlbumGroup>();
-
-    for (const item of workItems) {
-      const albumMediaKey = item.sourceAlbumMediaKey ?? fallbackAlbum?.mediaKey;
-      if (!albumMediaKey) {
-        state.failedKeys.add(item.mediaKey);
-        state.failedCheckpointKeys.add(item.mediaKey);
-        onLog?.(
-          'warn',
-          `removeFromAlbum: item ${item.mediaKey} has no sourceAlbumMediaKey; skipping.`
-        );
+  private async executeRemoveFromAlbum(ctx: ActionCtx): Promise<void> {
+    const { workItems, params: { targetAlbum }, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
+    const groups = new Map<string, { albumKey: string; isShared: boolean; items: MediaItem[] }>();
+    for (const it of workItems) {
+      const albumKey = it.sourceAlbumMediaKey ?? targetAlbum?.mediaKey;
+      if (!albumKey) {
+        state.failed.add(it.mediaKey); state.cpFailed.add(it.mediaKey);
+        onLog?.('warn', `removeFromAlbum: item ${it.mediaKey} has no sourceAlbumMediaKey; skipping.`);
         continue;
       }
-
-      const isShared =
-        item.sourceAlbumIsShared !== undefined
-          ? item.sourceAlbumIsShared
-          : Boolean(fallbackAlbum?.isShared);
-
-      let group = groups.get(albumMediaKey);
-      if (!group) {
-        group = { albumMediaKey, isShared, items: [] };
-        groups.set(albumMediaKey, group);
-      } else if (isShared) {
-        group.isShared = true;
-      }
-      group.items.push(item);
+      const isShared = it.sourceAlbumIsShared ?? Boolean(targetAlbum?.isShared);
+      const grp = groups.get(albumKey);
+      if (grp) { if (isShared) grp.isShared = true; grp.items.push(it); }
+      else groups.set(albumKey, { albumKey, isShared, items: [it] });
     }
-
-    const groupList = Array.from(groups.values());
-    for (let i = 0; i < groupList.length; i++) {
-      const group = groupList[i];
+    const list = Array.from(groups.values());
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i];
       if (!isActive() || state.stopped || state.capExceeded) {
         if (!isActive()) state.stopped = true;
-        for (let r = i; r < groupList.length; r++) {
-          markNotProcessed(state, groupList[r].items, getMediaKey);
-        }
+        for (let r = i; r < list.length; r++) markNotProcessed(state, list[r].items, getMediaKey);
         break;
       }
-
       await this.runConcurrentChunks({
-        items: group.items,
-        getKey: (item) => item.mediaKey,
-        chunkSize: settings.operationSize,
-        concurrency: settings.maxConcurrentBatchApiReq,
-        state,
-        isActive,
+        items: g.items, getKey: getMediaKey, chunkSize: settings.operationSize, concurrency: settings.maxConcurrentBatchApiReq,
+        state, isActive, onChunkSucceeded, onProgress, onLog,
+        label: `${g.isShared ? 'removeItemsFromSharedAlbum' : 'removeItemsFromAlbum'} (${g.albumKey})`,
         executeChunk: async (chunk) => {
-          // Album-scoped mediaKeys are required by both ycV3Nd and LjmOue.
-          const albumItemMediaKeys = chunk.map((item) => item.mediaKey);
-          if (group.isShared) {
-            await this.api.removeItemsFromSharedAlbum(
-              group.albumMediaKey,
-              albumItemMediaKeys
-            );
-          } else {
-            await this.api.removeItemsFromAlbum(albumItemMediaKeys);
-          }
+          const keys = chunk.map(getMediaKey);
+          if (g.isShared) await this.deps.api.removeItemsFromSharedAlbum(g.albumKey, keys);
+          else await this.deps.api.removeItemsFromAlbum(keys);
         },
-        onChunkSucceeded,
-        onProgress,
-        onLog,
-        label: group.isShared
-          ? `removeItemsFromSharedAlbum (${group.albumMediaKey})`
-          : `removeItemsFromAlbum (${group.albumMediaKey})`,
       });
     }
   }
 
-  private async executeCopyDescFromOther(ctx: ActionContext): Promise<void> {
+  private async executeCopyDesc(ctx: ActionCtx): Promise<void> {
     const { workItems, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
+    const chunks = chunkArray(workItems, Math.max(1, Math.min(25, settings.multiplexBatchSize)));
 
-    const batchSize = Math.max(1, Math.min(25, settings.multiplexBatchSize));
-    const chunks = splitIntoChunks(workItems, batchSize);
-    const concurrency = Math.max(1, settings.maxConcurrentBatchApiReq);
-
-    const processChunk = async (chunk: MediaItem[]): Promise<void> => {
-      if (!isActive()) {
-        state.stopped = true;
-        markNotProcessed(state, chunk, getMediaKey);
-        return;
-      }
-      if (state.capExceeded) {
-        markNotProcessed(state, chunk, getMediaKey);
-        return;
-      }
+    await runChunkPool(chunks, settings.maxConcurrentBatchApiReq, state, isActive, getMediaKey, async (chunk) => {
+      if (!isActive() || state.capExceeded) { if (!isActive()) state.stopped = true; markNotProcessed(state, chunk, getMediaKey); return; }
 
       let extEntries: Awaited<ReturnType<PhotosApiClient['getItemInfoExtBatch']>>;
       try {
-        extEntries = await this.api.getItemInfoExtBatch(
-          chunk.map((item) => item.mediaKey)
-        );
-      } catch (error: unknown) {
-        if (error instanceof TaskStoppedError || !isActive()) {
-          state.stopped = true;
-          markNotProcessed(state, chunk, getMediaKey);
-          return;
-        }
-        onLog?.(
-          'error',
-          `copyDescFromOther: getItemInfoExtBatch failed: ${errorMessage(error)}`
-        );
-        for (const item of chunk) {
-          state.failedKeys.add(item.mediaKey);
-          state.failedCheckpointKeys.add(item.mediaKey);
-        }
+        extEntries = await this.deps.api.getItemInfoExtBatch(chunk.map(getMediaKey));
+      } catch (err) {
+        if (err instanceof TaskStoppedError || !isActive()) { state.stopped = true; markNotProcessed(state, chunk, getMediaKey); return; }
+        onLog?.('error', `copyDescFromOther: getItemInfoExtBatch failed: ${errorMessage(err)}`);
+        for (const it of chunk) { state.failed.add(it.mediaKey); state.cpFailed.add(it.mediaKey); }
         onProgress(chunk.length);
         return;
       }
+      if (!isActive()) { state.stopped = true; markNotProcessed(state, chunk, getMediaKey); return; }
 
-      if (!isActive()) {
-        state.stopped = true;
-        markNotProcessed(state, chunk, getMediaKey);
-        return;
-      }
-
-      interface DescUpdateItem {
-        item: MediaItem;
-        dedupKey: string;
-        description: string;
-      }
-
-      const toUpdate: DescUpdateItem[] = [];
-      let skippedCount = 0;
-
+      const toUpdate: Array<{ item: MediaItem; dedupKey: string; description: string }> = [];
+      let skipped = 0;
       for (let i = 0; i < chunk.length; i++) {
-        const item = chunk[i];
-        const entry = extEntries[i];
-
-        if (!entry || !entry.ok) {
-          state.failedKeys.add(item.mediaKey);
-          state.failedCheckpointKeys.add(item.mediaKey);
-          if (isApiRejection(entry?.error)) {
-            recordRejection(state);
-          }
+        const it = chunk[i], entry = extEntries[i];
+        if (!entry?.ok) {
+          state.failed.add(it.mediaKey); state.cpFailed.add(it.mediaKey);
+          if (isApiRejection(entry?.error)) recordRejection(state);
           onProgress(1);
           continue;
         }
-
-        const info: ItemInfoExt | undefined = entry.data;
-        const existingDesc = info?.descriptionFull ?? item.descriptionFull;
-
-        // Skip items that already have a non-empty description.
-        if (isNonEmptyString(existingDesc)) {
-          skippedCount++;
-          state.completedCheckpointKeys.add(item.mediaKey);
-          continue;
-        }
-
-        const otherText = info?.other;
-        if (!isNonEmptyString(otherText)) {
-          skippedCount++;
-          state.completedCheckpointKeys.add(item.mediaKey);
-          continue;
-        }
-
-        // Append zero-width space (\u200B) so Google Photos persists the copied text.
-        const newDescription = `${otherText}\u200B`;
-        toUpdate.push({
-          item,
-          dedupKey: item.dedupKey,
-          description: newDescription,
-        });
+        const existing = entry.data?.descriptionFull ?? it.descriptionFull;
+        const other = entry.data?.other;
+        if (asTrimmedString(existing) || !asTrimmedString(other)) { skipped++; state.cpCompleted.add(it.mediaKey); continue; }
+        toUpdate.push({ item: it, dedupKey: it.dedupKey, description: `${other}\u200B` });
       }
+      if (skipped > 0) onProgress(skipped);
+      if (toUpdate.length === 0) { await onChunkSucceeded(); return; }
 
-      if (skippedCount > 0) {
-        onProgress(skippedCount);
-      }
-
-      if (toUpdate.length === 0) {
-        await onChunkSucceeded();
-        return;
-      }
-
-      // Run multiplexed description write; handle both per-entry batch results
-      // and batch-level throws (via bisection).
-      let writeResults: Awaited<ReturnType<PhotosApiClient['setItemsDescriptionBatch']>> | undefined;
       try {
-        writeResults = await this.api.setItemsDescriptionBatch(
-          toUpdate.map((entry) => ({
-            dedupKey: entry.dedupKey,
-            description: entry.description,
-          }))
-        );
-      } catch (error: unknown) {
-        if (error instanceof TaskStoppedError || !isActive()) {
-          state.stopped = true;
-          markNotProcessed(state, toUpdate, (entry) => entry.item.mediaKey);
-          return;
-        }
-        // Fall back to bisection runner for batch-level rejections.
-        await this.runConcurrentChunks({
-          items: toUpdate,
-          getKey: (entry) => entry.item.mediaKey,
-          chunkSize: Math.max(1, Math.ceil(toUpdate.length / 2)),
-          concurrency: 1,
-          state,
-          isActive,
-          executeChunk: async (updateChunk) => {
-            const subResults = await this.api.setItemsDescriptionBatch(
-              updateChunk.map((entry) => ({
-                dedupKey: entry.dedupKey,
-                description: entry.description,
-              }))
-            );
-            const firstFailure = subResults.find((r) => !r.ok);
-            if (firstFailure) {
-              throw firstFailure.error ?? new Error(`Description update failed for ${firstFailure.dedupKey}`);
-            }
-            for (const entry of updateChunk) {
-              entry.item.descriptionFull = entry.description;
-            }
-          },
-          onChunkSucceeded,
-          onProgress,
-          onLog,
-          label: 'copyDescFromOther',
-        });
-        return;
-      }
-
-      let anySucceeded = false;
-      for (let i = 0; i < toUpdate.length; i++) {
-        const entry = toUpdate[i];
-        const res = writeResults[i];
-        if (!res || res.ok) {
-          anySucceeded = true;
-          state.rejectionsWithoutSuccess = 0;
-          entry.item.descriptionFull = entry.description;
-          state.appliedKeys.add(entry.item.mediaKey);
-          state.completedCheckpointKeys.add(entry.item.mediaKey);
-        } else {
-          state.failedKeys.add(entry.item.mediaKey);
-          state.failedCheckpointKeys.add(entry.item.mediaKey);
-          if (isApiRejection(res.error)) {
-            recordRejection(state);
+        const resList = await this.deps.api.setItemsDescriptionBatch(toUpdate.map(({ dedupKey, description }) => ({ dedupKey, description })));
+        let anyOk = false;
+        for (let i = 0; i < toUpdate.length; i++) {
+          const e = toUpdate[i], r = resList[i];
+          if (!r || r.ok) {
+            anyOk = true; state.rejections = 0; e.item.descriptionFull = e.description;
+            state.applied.add(e.item.mediaKey); state.cpCompleted.add(e.item.mediaKey);
+          } else {
+            state.failed.add(e.item.mediaKey); state.cpFailed.add(e.item.mediaKey);
+            if (isApiRejection(r.error)) recordRejection(state);
+            onLog?.('warn', `copyDescFromOther: failed updating ${e.item.mediaKey}: ${errorMessage(r.error ?? 'Unknown error')}`);
           }
-          onLog?.(
-            'warn',
-            `copyDescFromOther: failed updating ${entry.item.mediaKey}: ${errorMessage(res.error ?? 'Unknown error')}`
-          );
         }
+        onProgress(toUpdate.length);
+        if (anyOk) await onChunkSucceeded();
+      } catch (err) {
+        if (err instanceof TaskStoppedError || !isActive()) { state.stopped = true; markNotProcessed(state, toUpdate, (e) => e.item.mediaKey); return; }
+        await this.runConcurrentChunks({
+          items: toUpdate, getKey: (e) => e.item.mediaKey, chunkSize: Math.max(1, Math.ceil(toUpdate.length / 2)),
+          concurrency: 1, state, isActive, onChunkSucceeded, onProgress, onLog, label: 'copyDescFromOther',
+          executeChunk: async (sub) => {
+            const subRes = await this.deps.api.setItemsDescriptionBatch(sub.map(({ dedupKey, description }) => ({ dedupKey, description })));
+            const fail = subRes.find((r) => !r.ok);
+            if (fail) throw fail.error ?? new Error(`Description update failed for ${fail.dedupKey}`);
+            for (const e of sub) e.item.descriptionFull = e.description;
+          },
+        });
       }
-
-      onProgress(toUpdate.length);
-      if (anySucceeded) {
-        await onChunkSucceeded();
-      }
-    };
-
-    await runChunkPool(chunks, concurrency, state, isActive, getMediaKey, processChunk);
-  }
-
-  private async executeSetDateFromFilename(ctx: ActionContext): Promise<void> {
-    const { workItems, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
-
-    // Step 1: Enrich items missing fileName in batches of settings.infoSize.
-    const missingNameItems = workItems.filter((item) => !isNonEmptyString(item.fileName));
-    if (missingNameItems.length > 0) {
-      const infoChunks = splitIntoChunks(missingNameItems, settings.infoSize);
-      const byMediaKey = new Map<string, MediaItem>(
-        missingNameItems.map((item) => [item.mediaKey, item])
-      );
-
-      for (const infoChunk of infoChunks) {
-        if (!isActive()) {
-          state.stopped = true;
-          markNotProcessed(state, workItems, getMediaKey);
-          return;
-        }
-
-        const infos = await this.api.getBatchMediaInfo(
-          infoChunk.map((item) => item.mediaKey)
-        );
-        for (const info of infos) {
-          const target = byMediaKey.get(info.mediaKey);
-          if (!target) continue;
-          if (info.fileName !== undefined) target.fileName = info.fileName;
-          if (info.timezoneOffset !== undefined) target.timezoneOffset = info.timezoneOffset;
-          if (info.size !== undefined) target.size = info.size;
-          if (info.spaceTaken !== undefined) target.spaceTaken = info.spaceTaken;
-          if (info.takesUpSpace !== undefined) target.takesUpSpace = info.takesUpSpace;
-          if (info.isOriginalQuality !== undefined) target.isOriginalQuality = info.isOriginalQuality;
-          if (info.descriptionFull !== undefined) target.descriptionFull = info.descriptionFull;
-          target.enrichedAt = Date.now();
-        }
-      }
-    }
-
-    if (!isActive()) {
-      state.stopped = true;
-      markNotProcessed(state, workItems, getMediaKey);
-      return;
-    }
-
-    // Step 2: Parse timestamps from filenames.
-    interface ParsedDateTarget {
-      item: MediaItem;
-      dedupKey: string;
-      timestampSec: number;
-      timezoneSec: number;
-    }
-
-    const parsedTargets: ParsedDateTarget[] = [];
-    let unparseableCount = 0;
-
-    for (const item of workItems) {
-      if (!isNonEmptyString(item.fileName)) {
-        unparseableCount++;
-        state.completedCheckpointKeys.add(item.mediaKey);
-        continue;
-      }
-      const parsed = parseDateFromFilename(item.fileName);
-      if (!parsed) {
-        unparseableCount++;
-        state.completedCheckpointKeys.add(item.mediaKey);
-        continue;
-      }
-      const timezoneSec =
-        parsed.timezoneOffsetMinutes !== null
-          ? Math.round(parsed.timezoneOffsetMinutes * 60)
-          : normalizeTimezoneSeconds(item.timezoneOffset);
-      const timestampSec = Math.floor(parsed.timestampMs / 1000);
-      parsedTargets.push({
-        item,
-        dedupKey: item.dedupKey,
-        timestampSec,
-        timezoneSec,
-      });
-    }
-
-    if (unparseableCount > 0) {
-      onLog?.(
-        'info',
-        `setDateFromFilename: skipped ${unparseableCount} item(s) without a parseable date in filename.`
-      );
-      onProgress(unparseableCount);
-    }
-
-    if (parsedTargets.length === 0) {
-      await onChunkSucceeded();
-      return;
-    }
-
-    // Step 3: Run setItemsTimestamp chunks concurrently with shared bisection budget.
-    await this.runConcurrentChunks({
-      items: parsedTargets,
-      getKey: (entry) => entry.item.mediaKey,
-      chunkSize: settings.operationSize,
-      concurrency: settings.maxConcurrentBatchApiReq,
-      state,
-      isActive,
-      executeChunk: async (chunk) => {
-        await this.api.setItemsTimestamp(
-          chunk.map((entry) => ({
-            dedupKey: entry.dedupKey,
-            timestampSec: entry.timestampSec,
-            timezoneSec: entry.timezoneSec,
-          }))
-        );
-        for (const entry of chunk) {
-          entry.item.timestamp = entry.timestampSec * 1000;
-          entry.item.timezoneOffset = entry.timezoneSec * 1000;
-        }
-      },
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-      label: 'setDateFromFilename',
     });
   }
 
-  private async runConcurrentChunks<T>(opts: ChunkRunnerOptions<T>): Promise<void> {
-    const {
-      items,
-      getKey,
-      chunkSize,
-      concurrency,
-      state,
-      isActive,
-      executeChunk,
-      onChunkSucceeded,
-      onProgress,
-      onLog,
-      label,
-      recordAsApplied = true,
-      succeededKeysOut,
-    } = opts;
+  private async executeSetDateFromFilename(ctx: ActionCtx): Promise<void> {
+    const { workItems, settings, state, isActive, onChunkSucceeded, onProgress, onLog } = ctx;
+    const missing = workItems.filter((it) => !asTrimmedString(it.fileName));
+    if (missing.length > 0) {
+      const byKey = new Map(missing.map((it) => [it.mediaKey, it]));
+      for (const chunk of chunkArray(missing, settings.infoSize)) {
+        if (!isActive()) { state.stopped = true; markNotProcessed(state, workItems, getMediaKey); return; }
+        const now = Date.now();
+        for (const info of await this.deps.api.getBatchMediaInfo(chunk.map(getMediaKey))) {
+          const target = byKey.get(info.mediaKey);
+          if (target) Object.assign(target, applyBulkMediaInfo(target, info, now));
+        }
+      }
+    }
+    if (!isActive()) { state.stopped = true; markNotProcessed(state, workItems, getMediaKey); return; }
 
+    const targets: Array<{ item: MediaItem; dedupKey: string; timestampSec: number; timezoneSec: number }> = [];
+    let unparseable = 0;
+    for (const item of workItems) {
+      const parsed = asTrimmedString(item.fileName) ? parseDateFromFilename(item.fileName!) : null;
+      if (!parsed) { unparseable++; state.cpCompleted.add(item.mediaKey); continue; }
+      targets.push({
+        item, dedupKey: item.dedupKey,
+        timestampSec: Math.floor(parsed.timestampMs / 1000),
+        timezoneSec: parsed.timezoneOffsetMinutes !== null ? Math.round(parsed.timezoneOffsetMinutes * 60) : normalizeTimezoneSeconds(item.timezoneOffset, false),
+      });
+    }
+    if (unparseable > 0) {
+      onLog?.('info', `setDateFromFilename: skipped ${unparseable} item(s) without a parseable date in filename.`);
+      onProgress(unparseable);
+    }
+    if (targets.length === 0) { await onChunkSucceeded(); return; }
+
+    await this.runConcurrentChunks({
+      items: targets, getKey: (e) => e.item.mediaKey, chunkSize: settings.operationSize, concurrency: settings.maxConcurrentBatchApiReq,
+      state, isActive, onChunkSucceeded, onProgress, onLog, label: 'setDateFromFilename',
+      executeChunk: async (chunk) => {
+        await this.deps.api.setItemsTimestamp(chunk.map(({ dedupKey, timestampSec, timezoneSec }) => ({ dedupKey, timestampSec, timezoneSec })));
+        for (const e of chunk) { e.item.timestamp = e.timestampSec * 1000; e.item.timezoneOffset = e.timezoneSec * 1000; }
+      },
+    });
+  }
+
+  private async runConcurrentChunks<T>(opts: ChunkRunnerOpts<T>): Promise<void> {
+    const { items, getKey, chunkSize, concurrency, state, isActive, executeChunk, onChunkSucceeded, onProgress, onLog, label, recordAsApplied = true, succeededKeysOut } = opts;
     if (items.length === 0) return;
 
     const processChunk = async (chunk: T[]): Promise<void> => {
       if (chunk.length === 0) return;
-
-      if (!isActive()) {
-        state.stopped = true;
+      if (!isActive() || state.stopped || state.capExceeded) {
+        if (!isActive()) state.stopped = true;
         markNotProcessed(state, chunk, getKey);
         return;
       }
-
-      if (state.stopped || state.capExceeded) {
-        markNotProcessed(state, chunk, getKey);
-        return;
-      }
-
       try {
         await executeChunk(chunk);
-        // Any successful call resets the consecutive-rejections counter.
-        state.rejectionsWithoutSuccess = 0;
-
-        for (const item of chunk) {
-          const key = getKey(item);
-          if (recordAsApplied) {
-            state.appliedKeys.add(key);
-            state.completedCheckpointKeys.add(key);
-            state.notProcessedKeys.delete(key);
-          }
-          succeededKeysOut?.add(key);
+        state.rejections = 0;
+        for (const it of chunk) {
+          const k = getKey(it);
+          if (recordAsApplied) { state.applied.add(k); state.cpCompleted.add(k); state.notProcessed.delete(k); }
+          succeededKeysOut?.add(k);
         }
-
-        if (onChunkSucceeded) {
-          await onChunkSucceeded(chunk);
-        }
+        await onChunkSucceeded?.(chunk);
         onProgress?.(chunk.length);
-      } catch (error: unknown) {
-        if (error instanceof TaskStoppedError || !isActive()) {
-          state.stopped = true;
-          markNotProcessed(state, chunk, getKey);
-          return;
-        }
-
-        if (isApiRejection(error)) {
+      } catch (err) {
+        if (err instanceof TaskStoppedError || !isActive()) { state.stopped = true; markNotProcessed(state, chunk, getKey); return; }
+        if (isApiRejection(err)) {
           if (chunk.length === 1) {
-            const key = getKey(chunk[0]);
-            state.failedKeys.add(key);
-            state.failedCheckpointKeys.add(key);
-            state.notProcessedKeys.delete(key);
+            const k = getKey(chunk[0]);
+            state.failed.add(k); state.cpFailed.add(k); state.notProcessed.delete(k);
             onProgress?.(1);
-            onLog?.(
-              'warn',
-              `${label}: isolated bad item ${key}: ${errorMessage(error)}`
-            );
-            recordRejection(
-              state,
-              onLog,
-              `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; aborting remaining work.`
-            );
+            onLog?.('warn', `${label}: isolated bad item ${k}: ${errorMessage(err)}`);
+            recordRejection(state, onLog, `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; aborting remaining work.`);
             return;
           }
-
-          if (
-            recordRejection(
-              state,
-              onLog,
-              `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; stopping bisection.`
-            )
-          ) {
+          if (recordRejection(state, onLog, `${label}: hit ${MAX_REJECTIONS_WITHOUT_SUCCESS} rejections without success; stopping bisection.`)) {
             markNotProcessed(state, chunk, getKey);
             return;
           }
-
           const mid = Math.ceil(chunk.length / 2);
-          const left = chunk.slice(0, mid);
-          const right = chunk.slice(mid);
-          onLog?.(
-            'debug',
-            `${label}: batch of ${chunk.length} rejected (${state.rejectionsWithoutSuccess}/${MAX_REJECTIONS_WITHOUT_SUCCESS}); bisecting into ${left.length} + ${right.length}.`
-          );
-
+          const left = chunk.slice(0, mid), right = chunk.slice(mid);
+          onLog?.('debug', `${label}: batch of ${chunk.length} rejected (${state.rejections}/${MAX_REJECTIONS_WITHOUT_SUCCESS}); bisecting into ${left.length} + ${right.length}.`);
           await processChunk(left);
-          if (!isActive()) {
-            state.stopped = true;
-            markNotProcessed(state, right, getKey);
-            return;
-          }
-          if (state.stopped || state.capExceeded) {
+          if (!isActive() || state.stopped || state.capExceeded) {
+            if (!isActive()) state.stopped = true;
             markNotProcessed(state, right, getKey);
             return;
           }
           await processChunk(right);
           return;
         }
-
-        // Transport failure (retryable: true) or unexpected error: DO NOT bisect.
-        onLog?.(
-          'error',
-          `${label}: transport error on batch of ${chunk.length} (not bisecting): ${errorMessage(error)}`
-        );
-        for (const item of chunk) {
-          const key = getKey(item);
-          state.failedKeys.add(key);
-          state.failedCheckpointKeys.add(key);
-          state.notProcessedKeys.delete(key);
-        }
+        onLog?.('error', `${label}: transport error on batch of ${chunk.length} (not bisecting): ${errorMessage(err)}`);
+        for (const it of chunk) { const k = getKey(it); state.failed.add(k); state.cpFailed.add(k); state.notProcessed.delete(k); }
         onProgress?.(chunk.length);
       }
     };
 
-    const chunks = splitIntoChunks(items, chunkSize);
-    await runChunkPool(chunks, concurrency, state, isActive, getKey, processChunk);
+    await runChunkPool(chunkArray(items, chunkSize), concurrency, state, isActive, getKey, processChunk);
   }
 
-  private buildSummary(
-    actionId: ActionId,
-    source: Source,
-    matchedCount: number,
-    canary: boolean,
-    startMs: number,
-    state: ExecutionState
-  ): JobSummary {
-    const failedKeys = Array.from(state.failedKeys);
-    const notProcessedKeys = Array.from(state.notProcessedKeys);
+  private buildSummary(actionId: ActionId, source: Source, matchedCount: number, canary: boolean, startMs: number, state: ExecState): JobSummary {
+    const failedKeys = Array.from(state.failed), notProcessedKeys = Array.from(state.notProcessed);
     return {
-      actionId,
-      source,
-      matchedCount,
-      appliedCount: state.appliedKeys.size,
-      failedCount: failedKeys.length,
-      notProcessedCount: notProcessedKeys.length,
-      stopped: state.stopped,
-      canary,
-      elapsedMs: Date.now() - startMs,
-      failedKeys,
-      notProcessedKeys,
+      actionId, source, matchedCount, appliedCount: state.applied.size,
+      failedCount: failedKeys.length, notProcessedCount: notProcessedKeys.length,
+      stopped: state.stopped, canary, elapsedMs: Date.now() - startMs, failedKeys, notProcessedKeys,
     };
   }
 }

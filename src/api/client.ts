@@ -1,20 +1,7 @@
 import type {
-  AlbumItemsPage,
-  AlbumsPage,
-  BatchRpcCall,
-  BatchRpcResult,
-  BulkMediaInfo,
-  DownloadTokenCheck,
-  ItemInfo,
-  ItemInfoExt,
-  LibraryGenericPage,
-  LibraryTimelinePage,
-  LinksPage,
-  LockedFolderPage,
-  PartnerSharedItemsPage,
-  RemoteMatch,
-  StorageQuota,
-  TrashPage,
+  AlbumItemsPage, AlbumsPage, BatchRpcResult, BulkMediaInfo, DownloadTokenCheck,
+  ItemInfo, ItemInfoExt, LibraryGenericPage, LibraryTimelinePage, LinksPage,
+  LockedFolderPage, PartnerSharedItemsPage, RemoteMatch, StorageQuota, TrashPage,
 } from '../types';
 import { AimdController } from './aimd';
 import { BatchExecuteTransport } from './batchexecute';
@@ -27,374 +14,172 @@ export interface PhotosApiClientOptions {
   aimd?: AimdController;
 }
 
-export interface ItemInfoExtBatchEntry extends BatchRpcResult<ItemInfoExt> {
-  mediaKey: string;
-}
+export interface ItemInfoExtBatchEntry extends BatchRpcResult<ItemInfoExt> { mediaKey: string; }
+export interface DescriptionBatchEntry extends BatchRpcResult { dedupKey: string; }
 
-export interface DescriptionBatchEntry extends BatchRpcResult {
-  dedupKey: string;
-}
+const EWgK9e_FIELD_MASK = Array.from({ length: 36 }, (_, i) => (i === 24 || i === 35 ? [] : null));
+const first = (v: unknown): unknown => (Array.isArray(v) ? v[0] : undefined);
+const R = RPC_IDS;
 
-const EWgK9e_FIELD_MASK: readonly unknown[] = Array.from(
-  { length: 36 },
-  (_, i) => (i === 24 || i === 35 ? [] : null)
-);
-
-function firstElement(value: unknown): unknown {
-  return Array.isArray(value) ? value[0] : undefined;
-}
-
-/**
- * Strongly-typed Google Photos RPC client backed by {@link BatchExecuteTransport}
- * and adaptive {@link AimdController} concurrency control.
- */
+/** Strongly-typed Google Photos RPC client backed by BatchExecuteTransport & AIMD. */
 export class PhotosApiClient {
   readonly transport: BatchExecuteTransport;
   readonly aimd: AimdController;
 
   constructor(options: PhotosApiClientOptions = {}) {
-    if (options.transport) {
-      this.transport = options.transport;
-      this.aimd = options.aimd ?? options.transport.aimd;
-    } else {
-      this.aimd = options.aimd ?? new AimdController();
-      this.transport = new BatchExecuteTransport({
-        isTaskActive: options.isTaskActive,
-        aimd: this.aimd,
-      });
-    }
+    this.aimd = options.aimd ?? options.transport?.aimd ?? new AimdController();
+    this.transport =
+      options.transport ?? new BatchExecuteTransport({ isTaskActive: options.isTaskActive, aimd: this.aimd });
   }
 
   private async callParsed<T>(rpcid: string, payload: unknown, parseResponse: boolean): Promise<T> {
-    const response = await this.transport.request(rpcid, payload);
-    return (parseResponse ? parseRpcResponse(response, rpcid) : response) as T;
+    const res = await this.transport.request(rpcid, payload);
+    return (parseResponse ? parseRpcResponse(res, rpcid) : res) as T;
   }
 
-  async getItemsByTakenDate(
-    timestamp: number | null = null,
-    source: string | null = null,
-    pageId: string | null = null,
-    pageSize = 500,
-    parseResponse = true
-  ): Promise<LibraryTimelinePage> {
-    const sourceCode = source === 'library' ? 1 : source === 'archive' ? 2 : 3;
-    return this.callParsed(RPC_IDS.GET_ITEMS_BY_TAKEN_DATE, [pageId, timestamp, pageSize, null, 1, sourceCode], parseResponse);
+  getItemsByTakenDate(ts: number | null = null, src: string | null = null, pageId: string | null = null, pageSize = 500, parse = true): Promise<LibraryTimelinePage> {
+    return this.callParsed(R.GET_ITEMS_BY_TAKEN_DATE, [pageId, ts, pageSize, null, 1, src === 'library' ? 1 : src === 'archive' ? 2 : 3], parse);
   }
-
-  async getItemsByUploadedDate(
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<LibraryGenericPage> {
-    return this.callParsed(RPC_IDS.SEARCH, ['', [[4, 'ra', 0, 0]], pageId], parseResponse);
+  getItemsByUploadedDate(pageId: string | null = null, parse = true): Promise<LibraryGenericPage> {
+    return this.callParsed(R.SEARCH, ['', [[4, 'ra', 0, 0]], pageId], parse);
   }
-
-  async search(
-    searchQuery: string,
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<LibraryGenericPage> {
-    return this.callParsed(RPC_IDS.SEARCH, [searchQuery, null, pageId], parseResponse);
+  search(query: string, pageId: string | null = null, parse = true): Promise<LibraryGenericPage> {
+    return this.callParsed(R.SEARCH, [query, null, pageId], parse);
   }
-
-  async getRemoteMatchesByHash(
-    hashArray: string[],
-    parseResponse = true
-  ): Promise<RemoteMatch[]> {
-    return this.callParsed(RPC_IDS.GET_REMOTE_MATCHES_BY_HASH, [hashArray, null, 3, 0], parseResponse);
+  getRemoteMatchesByHash(hashes: string[], parse = true): Promise<RemoteMatch[]> {
+    return this.callParsed(R.GET_REMOTE_MATCHES_BY_HASH, [hashes, null, 3, 0], parse);
   }
-
-  async getFavoriteItems(
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<LibraryGenericPage> {
-    return this.callParsed(RPC_IDS.SEARCH, ['Favorites', [[5, '8', 0, 9]], pageId], parseResponse);
+  getFavoriteItems(pageId: string | null = null, parse = true): Promise<LibraryGenericPage> {
+    return this.callParsed(R.SEARCH, ['Favorites', [[5, '8', 0, 9]], pageId], parse);
   }
-
-  async getTrashItems(
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<TrashPage> {
-    return this.callParsed(RPC_IDS.GET_TRASH_ITEMS, [pageId], parseResponse);
+  getTrashItems(pageId: string | null = null, parse = true): Promise<TrashPage> {
+    return this.callParsed(R.GET_TRASH_ITEMS, [pageId], parse);
   }
-
-  async getLockedFolderItems(
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<LockedFolderPage> {
-    return this.callParsed(RPC_IDS.GET_LOCKED_FOLDER_ITEMS, [pageId], parseResponse);
+  getLockedFolderItems(pageId: string | null = null, parse = true): Promise<LockedFolderPage> {
+    return this.callParsed(R.GET_LOCKED_FOLDER_ITEMS, [pageId], parse);
   }
-
-  async moveItemsToTrash(dedupKeyArray: string[]): Promise<unknown> {
-    const response = await this.transport.request(RPC_IDS.TRASH_OR_RESTORE_ITEMS, [null, 1, dedupKeyArray, 3]);
-    return firstElement(response);
+  async moveItemsToTrash(dedupKeys: string[]): Promise<unknown> {
+    return first(await this.transport.request(R.TRASH_OR_RESTORE_ITEMS, [null, 1, dedupKeys, 3]));
   }
-
-  async restoreFromTrash(dedupKeyArray: string[]): Promise<unknown> {
-    const response = await this.transport.request(RPC_IDS.TRASH_OR_RESTORE_ITEMS, [null, 3, dedupKeyArray, 2]);
-    return firstElement(response);
+  async restoreFromTrash(dedupKeys: string[]): Promise<unknown> {
+    return first(await this.transport.request(R.TRASH_OR_RESTORE_ITEMS, [null, 3, dedupKeys, 2]));
   }
-
-  async getSharedLinks(
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<LinksPage> {
-    return this.callParsed(RPC_IDS.GET_SHARED_LINKS, [pageId, null, 2, null, 3], parseResponse);
+  getSharedLinks(pageId: string | null = null, parse = true): Promise<LinksPage> {
+    return this.callParsed(R.GET_SHARED_LINKS, [pageId, null, 2, null, 3], parse);
   }
-
-  async getAlbums(
-    pageId: string | null = null,
-    pageSize = 100,
-    parseResponse = true
-  ): Promise<AlbumsPage> {
-    return this.callParsed(RPC_IDS.GET_ALBUMS, [pageId, null, null, null, 1, null, null, pageSize, [2], 5], parseResponse);
+  getAlbums(pageId: string | null = null, pageSize = 100, parse = true): Promise<AlbumsPage> {
+    return this.callParsed(R.GET_ALBUMS, [pageId, null, null, null, 1, null, null, pageSize, [2], 5], parse);
   }
-
-  async getAlbumPage(
-    albumMediaKey: string,
-    pageId: string | null = null,
-    authKey: string | null = null,
-    parseResponse = true
-  ): Promise<AlbumItemsPage> {
-    return this.callParsed(RPC_IDS.GET_ALBUM_PAGE, [albumMediaKey, pageId, null, authKey], parseResponse);
+  getAlbumPage(albumKey: string, pageId: string | null = null, authKey: string | null = null, parse = true): Promise<AlbumItemsPage> {
+    return this.callParsed(R.GET_ALBUM_PAGE, [albumKey, pageId, null, authKey], parse);
   }
-
-  async removeItemsFromAlbum(itemAlbumMediaKeyArray: string[]): Promise<unknown> {
-    return this.transport.request(RPC_IDS.REMOVE_ITEMS_FROM_ALBUM, [itemAlbumMediaKeyArray]);
+  removeItemsFromAlbum(keys: string[]): Promise<unknown> {
+    return this.transport.request(R.REMOVE_ITEMS_FROM_ALBUM, [keys]);
   }
-
   async createAlbum(albumName: string): Promise<string> {
-    const response = await this.transport.request(RPC_IDS.CREATE_ALBUM, [albumName, null, 2]);
-    const albumMediaKey = firstElement(firstElement(response));
-    if (typeof albumMediaKey !== 'string' || !albumMediaKey) {
+    const key = first(first(await this.transport.request(R.CREATE_ALBUM, [albumName, null, 2])));
+    if (typeof key !== 'string' || !key) {
       throw new Error(`Album "${albumName}" was not created: no album key in the response`);
     }
-    return albumMediaKey;
+    return key;
   }
-
-  async addItemsToAlbum(
-    mediaKeyArray: string[],
-    albumMediaKey: string | null = null,
-    albumName: string | null = null
-  ): Promise<unknown> {
-    let requestData: unknown[] | null = null;
-    if (albumName) {
-      requestData = [mediaKeyArray, null, albumName];
-    } else if (albumMediaKey) {
-      requestData = [mediaKeyArray, albumMediaKey];
-    }
-    return this.transport.request(RPC_IDS.ADD_ITEMS_TO_ALBUM, requestData);
+  addItemsToAlbum(mediaKeys: string[], albumKey: string | null = null, albumName: string | null = null): Promise<unknown> {
+    const data = albumName ? [mediaKeys, null, albumName] : albumKey ? [mediaKeys, albumKey] : null;
+    return this.transport.request(R.ADD_ITEMS_TO_ALBUM, data);
   }
-
-  async addItemsToSharedAlbum(
-    mediaKeyArray: string[],
-    albumMediaKey: string | null = null,
-    albumName: string | null = null
-  ): Promise<unknown> {
-    let requestData: unknown[] | null = null;
-    if (albumName) {
-      requestData = [mediaKeyArray, null, albumName];
-    } else if (albumMediaKey) {
-      requestData = [
-        albumMediaKey,
-        [2, null, mediaKeyArray.map((id) => [[id]]), null, null, null, [1]],
-      ];
-    }
-    return this.transport.request(RPC_IDS.ADD_ITEMS_TO_SHARED_ALBUM, requestData);
+  addItemsToSharedAlbum(mediaKeys: string[], albumKey: string | null = null, albumName: string | null = null): Promise<unknown> {
+    const data = albumName
+      ? [mediaKeys, null, albumName]
+      : albumKey
+        ? [albumKey, [2, null, mediaKeys.map((id) => [[id]]), null, null, null, [1]]]
+        : null;
+    return this.transport.request(R.ADD_ITEMS_TO_SHARED_ALBUM, data);
   }
-
-  async setAlbumItemOrder(
-    albumMediaKey: string,
-    albumItemKeys: string[],
-    insertAfter: string | null = null
-  ): Promise<unknown> {
-    const albumItemKeysArray = albumItemKeys.map((item) => [[item]]);
-    const requestData = insertAfter
-      ? [albumMediaKey, null, 3, null, albumItemKeysArray, [[insertAfter]]]
-      : [albumMediaKey, null, 1, null, albumItemKeysArray];
-    return this.transport.request(RPC_IDS.SET_ALBUM_ITEM_ORDER, requestData);
+  setAlbumItemOrder(albumKey: string, itemKeys: string[], insertAfter: string | null = null): Promise<unknown> {
+    const wrapped = itemKeys.map((k) => [[k]]);
+    const data = insertAfter ? [albumKey, null, 3, null, wrapped, [[insertAfter]]] : [albumKey, null, 1, null, wrapped];
+    return this.transport.request(R.SET_ALBUM_ITEM_ORDER, data);
   }
-
-  async setFavorite(dedupKeyArray: string[], action = true): Promise<unknown> {
-    const actionCode = action ? 1 : 2;
-    const mappedKeys = dedupKeyArray.map((item) => [null, item]);
-    return this.transport.request(RPC_IDS.SET_FAVORITE, [mappedKeys, [actionCode]]);
+  setFavorite(dedupKeys: string[], action = true): Promise<unknown> {
+    return this.transport.request(R.SET_FAVORITE, [dedupKeys.map((k) => [null, k]), [action ? 1 : 2]]);
   }
-
-  async setArchive(dedupKeyArray: string[], action = true): Promise<unknown> {
-    const actionCode = action ? 1 : 2;
-    const mappedKeys = dedupKeyArray.map((item) => [null, [actionCode], [null, item]]);
-    return this.transport.request(RPC_IDS.SET_ARCHIVE, [mappedKeys, null, 1]);
+  setArchive(dedupKeys: string[], action = true): Promise<unknown> {
+    return this.transport.request(R.SET_ARCHIVE, [dedupKeys.map((k) => [null, [action ? 1 : 2], [null, k]]), null, 1]);
   }
-
-  async moveToLockedFolder(dedupKeyArray: string[]): Promise<unknown> {
-    return this.transport.request(RPC_IDS.MOVE_TO_LOCKED_FOLDER, [dedupKeyArray, []]);
+  moveToLockedFolder(dedupKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.MOVE_TO_LOCKED_FOLDER, [dedupKeys, []]);
   }
-
-  async removeFromLockedFolder(dedupKeyArray: string[]): Promise<unknown> {
-    return this.transport.request(RPC_IDS.REMOVE_FROM_LOCKED_FOLDER, [dedupKeyArray]);
+  removeFromLockedFolder(dedupKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.REMOVE_FROM_LOCKED_FOLDER, [dedupKeys]);
   }
-
-  async getStorageQuota(parseResponse = true): Promise<StorageQuota> {
-    return this.callParsed(RPC_IDS.GET_STORAGE_QUOTA, [], parseResponse);
+  getStorageQuota(parse = true): Promise<StorageQuota> {
+    return this.callParsed(R.GET_STORAGE_QUOTA, [], parse);
   }
-
-  async getDownloadUrl(mediaKeyArray: string[], authKey: string | null = null): Promise<unknown> {
-    const response = await this.transport.request(RPC_IDS.GET_DOWNLOAD_URL, [mediaKeyArray, null, authKey]);
-    return firstElement(response);
+  async getDownloadUrl(mediaKeys: string[], authKey: string | null = null): Promise<unknown> {
+    return first(await this.transport.request(R.GET_DOWNLOAD_URL, [mediaKeys, null, authKey]));
   }
-
-  async getDownloadToken(mediaKeyArray: string[]): Promise<unknown> {
-    const mappedKeys = mediaKeyArray.map((id) => [id]);
-    const response = await this.transport.request(RPC_IDS.GET_DOWNLOAD_TOKEN, [mappedKeys]);
-    return firstElement(response);
+  async getDownloadToken(mediaKeys: string[]): Promise<unknown> {
+    return first(await this.transport.request(R.GET_DOWNLOAD_TOKEN, [mediaKeys.map((id) => [id])]));
   }
-
-  async checkDownloadToken(dlToken: string, parseResponse = true): Promise<DownloadTokenCheck> {
-    return this.callParsed(RPC_IDS.CHECK_DOWNLOAD_TOKEN, [[dlToken]], parseResponse);
+  checkDownloadToken(dlToken: string, parse = true): Promise<DownloadTokenCheck> {
+    return this.callParsed(R.CHECK_DOWNLOAD_TOKEN, [[dlToken]], parse);
   }
-
-  async removeItemsFromSharedAlbum(albumMediaKey: string, mediaKeyArray: string[]): Promise<unknown> {
-    const requestData = [
-      [albumMediaKey],
-      [mediaKeyArray],
+  removeItemsFromSharedAlbum(albumKey: string, mediaKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.REMOVE_ITEMS_FROM_SHARED_ALBUM, [
+      [albumKey], [mediaKeys],
       [[null, null, null, [null, [], []], null, null, null, null, null, null, null, null, null, []]],
-    ];
-    return this.transport.request(RPC_IDS.REMOVE_ITEMS_FROM_SHARED_ALBUM, requestData);
+    ]);
   }
-
-  async saveSharedMediaToLibrary(albumMediaKey: string, mediaKeyArray: string[]): Promise<unknown> {
-    return this.transport.request(RPC_IDS.SAVE_SHARED_MEDIA_TO_LIBRARY, [mediaKeyArray, null, albumMediaKey]);
+  saveSharedMediaToLibrary(albumKey: string, mediaKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.SAVE_SHARED_MEDIA_TO_LIBRARY, [mediaKeys, null, albumKey]);
   }
-
-  async savePartnerSharedMediaToLibrary(mediaKeyArray: string[]): Promise<unknown> {
-    const mappedKeys = mediaKeyArray.map((id) => [id]);
-    return this.transport.request(RPC_IDS.SAVE_PARTNER_SHARED_MEDIA_TO_LIBRARY, [mappedKeys]);
+  savePartnerSharedMediaToLibrary(mediaKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.SAVE_PARTNER_SHARED_MEDIA_TO_LIBRARY, [mediaKeys.map((id) => [id])]);
   }
-
-  async getPartnerSharedMedia(
-    partnerActorId: string,
-    gaiaId: string,
-    pageId: string | null = null,
-    parseResponse = true
-  ): Promise<PartnerSharedItemsPage> {
-    const requestData = [pageId, null, [null, [[[2, 1]]], [partnerActorId], [null, gaiaId], 1]];
-    return this.callParsed(RPC_IDS.GET_PARTNER_SHARED_MEDIA, requestData, parseResponse);
+  getPartnerSharedMedia(partnerActorId: string, gaiaId: string, pageId: string | null = null, parse = true): Promise<PartnerSharedItemsPage> {
+    return this.callParsed(R.GET_PARTNER_SHARED_MEDIA, [pageId, null, [null, [[[2, 1]]], [partnerActorId], [null, gaiaId], 1]], parse);
   }
-
-  async setItemGeoData(
-    dedupKeyArray: string[],
-    center: number[],
-    visible1: number[],
-    visible2: number[],
-    scale: number,
-    gMapsPlaceId: string
-  ): Promise<unknown> {
-    const mappedKeys = dedupKeyArray.map((dedupKey) => [null, dedupKey]);
-    const requestData = [mappedKeys, [2, center, [visible1, visible2], [null, null, scale], gMapsPlaceId]];
-    return this.transport.request(RPC_IDS.SET_OR_DELETE_GEO_DATA, requestData);
+  setItemGeoData(dedupKeys: string[], center: number[], v1: number[], v2: number[], scale: number, placeId: string): Promise<unknown> {
+    return this.transport.request(R.SET_OR_DELETE_GEO_DATA, [
+      dedupKeys.map((k) => [null, k]), [2, center, [v1, v2], [null, null, scale], placeId],
+    ]);
   }
-
-  async deleteItemGeoData(dedupKeyArray: string[]): Promise<unknown> {
-    const mappedKeys = dedupKeyArray.map((dedupKey) => [null, dedupKey]);
-    return this.transport.request(RPC_IDS.SET_OR_DELETE_GEO_DATA, [mappedKeys, [1]]);
+  deleteItemGeoData(dedupKeys: string[]): Promise<unknown> {
+    return this.transport.request(R.SET_OR_DELETE_GEO_DATA, [dedupKeys.map((k) => [null, k]), [1]]);
   }
-
-  async setItemsTimestamp(
-    items: Array<{ dedupKey: string; timestampSec: number; timezoneSec: number }>
-  ): Promise<unknown> {
-    const requestData = [items.map((item) => [item.dedupKey, item.timestampSec, item.timezoneSec])];
-    return this.transport.request(RPC_IDS.SET_ITEMS_TIMESTAMP, requestData);
+  setItemsTimestamp(items: Array<{ dedupKey: string; timestampSec: number; timezoneSec: number }>): Promise<unknown> {
+    return this.transport.request(R.SET_ITEMS_TIMESTAMP, [items.map((i) => [i.dedupKey, i.timestampSec, i.timezoneSec])]);
   }
-
-  async setItemDescription(dedupKey: string, description: string): Promise<unknown> {
-    return this.transport.request(RPC_IDS.SET_ITEM_DESCRIPTION, [null, description, dedupKey]);
+  setItemDescription(dedupKey: string, description: string): Promise<unknown> {
+    return this.transport.request(R.SET_ITEM_DESCRIPTION, [null, description, dedupKey]);
   }
-
-  async getItemInfo(
-    mediaKey: string,
-    albumMediaKey: string | null = null,
-    authKey: string | null = null,
-    parseResponse = true
-  ): Promise<ItemInfo> {
-    return this.callParsed(RPC_IDS.GET_ITEM_INFO, [mediaKey, null, authKey, null, albumMediaKey], parseResponse);
+  getItemInfo(mediaKey: string, albumKey: string | null = null, authKey: string | null = null, parse = true): Promise<ItemInfo> {
+    return this.callParsed(R.GET_ITEM_INFO, [mediaKey, null, authKey, null, albumKey], parse);
   }
-
-  async getItemInfoExt(
-    mediaKey: string,
-    authKey: string | null = null,
-    parseResponse = true
-  ): Promise<ItemInfoExt> {
-    return this.callParsed(RPC_IDS.GET_ITEM_INFO_EXT, [mediaKey, 1, authKey, null, 1], parseResponse);
+  getItemInfoExt(mediaKey: string, authKey: string | null = null, parse = true): Promise<ItemInfoExt> {
+    return this.callParsed(R.GET_ITEM_INFO_EXT, [mediaKey, 1, authKey, null, 1], parse);
   }
-
-  async getBatchMediaInfo(
-    mediaKeyArray: string[],
-    parseResponse = true
-  ): Promise<BulkMediaInfo[]> {
-    const rpcid = RPC_IDS.GET_BATCH_MEDIA_INFO;
-    const mappedKeys = mediaKeyArray.map((id) => [id]);
-    const requestData = [[[mappedKeys], [EWgK9e_FIELD_MASK]]];
-    const response = await this.transport.request(rpcid, requestData);
-    const outer = firstElement(response);
+  async getBatchMediaInfo(mediaKeys: string[], parse = true): Promise<BulkMediaInfo[]> {
+    const outer = first(await this.transport.request(R.GET_BATCH_MEDIA_INFO, [[[mediaKeys.map((id) => [id])], [EWgK9e_FIELD_MASK]]]));
     const unwrapped = Array.isArray(outer) ? outer[1] : undefined;
-    return (parseResponse ? parseRpcResponse(unwrapped, rpcid) : unwrapped) as BulkMediaInfo[];
+    return (parse ? parseRpcResponse(unwrapped, R.GET_BATCH_MEDIA_INFO) : unwrapped) as BulkMediaInfo[];
   }
-
-  /**
-   * Multiplexes `fDcn4b` (`getItemInfoExt`) calls over `batchexecute`, returning
-   * one parsed result entry per input mediaKey in the same order.
-   */
-  async getItemInfoExtBatch(
-    mediaKeys: string[],
-    authKey: string | null = null
-  ): Promise<ItemInfoExtBatchEntry[]> {
+  async getItemInfoExtBatch(mediaKeys: string[], authKey: string | null = null): Promise<ItemInfoExtBatchEntry[]> {
     if (mediaKeys.length === 0) return [];
-    const calls: BatchRpcCall[] = mediaKeys.map((mediaKey) => ({
-      rpcid: RPC_IDS.GET_ITEM_INFO_EXT,
-      payload: [mediaKey, 1, authKey, null, 1],
-    }));
-
-    const rawResults = await this.transport.requestBatch(calls);
-    return rawResults.map((result, idx) => {
-      const mediaKey = mediaKeys[idx]!;
-      if (!result.ok) {
-        return {
-          mediaKey,
-          rpcid: result.rpcid,
-          ok: false,
-          error: result.error,
-        };
-      }
-      const parsed = parseRpcResponse(result.data, RPC_IDS.GET_ITEM_INFO_EXT) as ItemInfoExt | null;
-      return {
-        mediaKey,
-        rpcid: result.rpcid,
-        ok: true,
-        data: parsed ?? undefined,
-      };
-    });
+    const res = await this.transport.requestBatch(
+      mediaKeys.map((k) => ({ rpcid: R.GET_ITEM_INFO_EXT, payload: [k, 1, authKey, null, 1] }))
+    );
+    return res.map((r, i) =>
+      r.ok
+        ? { mediaKey: mediaKeys[i]!, rpcid: r.rpcid, ok: true, data: (parseRpcResponse(r.data, R.GET_ITEM_INFO_EXT) as ItemInfoExt | null) ?? undefined }
+        : { mediaKey: mediaKeys[i]!, rpcid: r.rpcid, ok: false, error: r.error }
+    );
   }
-
-  /**
-   * Multiplexes `AQNOFd` (`setItemDescription`) updates over `batchexecute`,
-   * returning one result entry per input `{ dedupKey, description }` in the same order.
-   */
-  async setItemsDescriptionBatch(
-    entries: Array<{ dedupKey: string; description: string }>
-  ): Promise<DescriptionBatchEntry[]> {
+  async setItemsDescriptionBatch(entries: Array<{ dedupKey: string; description: string }>): Promise<DescriptionBatchEntry[]> {
     if (entries.length === 0) return [];
-    const calls: BatchRpcCall[] = entries.map((entry) => ({
-      rpcid: RPC_IDS.SET_ITEM_DESCRIPTION,
-      payload: [null, entry.description, entry.dedupKey],
-    }));
-
-    const rawResults = await this.transport.requestBatch(calls);
-    return rawResults.map((result, idx) => ({
-      dedupKey: entries[idx]!.dedupKey,
-      rpcid: result.rpcid,
-      ok: result.ok,
-      data: result.data,
-      error: result.error,
-    }));
+    const res = await this.transport.requestBatch(
+      entries.map((e) => ({ rpcid: R.SET_ITEM_DESCRIPTION, payload: [null, e.description, e.dedupKey] }))
+    );
+    return res.map((r, i) => ({ dedupKey: entries[i]!.dedupKey, rpcid: r.rpcid, ok: r.ok, data: r.data, error: r.error }));
   }
 }

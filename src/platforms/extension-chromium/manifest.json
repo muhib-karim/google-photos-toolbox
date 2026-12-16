@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Google Photos Toolbox",
   "short_name": "Photos Toolbox",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "description": "Fast local indexer, bulk organizer, visual deduplicator, and date restorer for Google Photos. 100% client-side, zero telemetry.",
   "homepage_url": "https://muhib-karim.github.io/google-photos-toolbox/",
   "minimum_chrome_version": "111",

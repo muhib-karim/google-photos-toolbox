@@ -1,241 +1,110 @@
 import { PhotosApiClient } from '../api/client';
 import { getPageWindow, getSessionContext } from '../env/session';
-import { DeltaSyncEngine } from '../storage/delta-sync';
+import { DeltaSyncEngine, applyBulkMediaInfo } from '../storage/delta-sync';
 import { LibraryIndexStore } from '../storage/idb-index';
 import {
   DEFAULT_ENGINE_SETTINGS,
-  type ActionExecutionOptions,
-  type ActionId,
-  type Album,
-  type DryRunPreview,
-  type DuplicateMergeOptions,
-  type DuplicateMergePlan,
-  type DuplicateMergeResult,
-  type EngineSettings,
-  type Filter,
-  type IndexStats,
-  type JobSummary,
-  type LogLevel,
-  type MediaItem,
-  type MigrationExportOptions,
-  type MigrationExportResult,
-  type MigrationPreflightReport,
-  type ProgressEvent,
-  type QuotaForecastReport,
-  type SharedLink,
-  type SharedQuotaAuditReport,
-  type SimilarityCluster,
-  type Source,
-  type StorageAnalysis,
-  type TakeoutApplyOptions,
-  type TakeoutApplyResult,
-  type TakeoutReconcileOptions,
-  type TakeoutReconciliationReport,
+  type AccountSnapshot, type ActionExecutionOptions, type ActionId, type Album,
+  type AutomationPlaybook, type BurstRoiTriageReport, type BurstTriageOptions, type DryRunPreview,
+  type DuplicateMergeOptions, type DuplicateMergePlan, type DuplicateMergeResult,
+  type EngineSettings, type Filter, type IndexStats, type JobSummary, type LogLevel,
+  type MediaItem, type MigrationExportOptions, type MigrationExportResult, type MigrationPreflightReport,
+  type MultiAccountDiffOptions, type MultiAccountDiffReport, type PlaybookExecutionResult,
+  type PlaybookSimulationReport, type ProgressEvent, type QuotaForecastReport, type SharedLink,
+  type SharedQuotaAuditReport, type SimilarityCluster, type Source, type StorageAnalysis,
+  type TakeoutApplyOptions, type TakeoutApplyResult, type TakeoutReconcileOptions, type TakeoutReconciliationReport,
 } from '../types';
+import { analyzeBurstsAndStorageRoi } from './burst-triage';
 import { DateRestorerEngine } from './date-restorer';
 import { executeDuplicateMerge, planDuplicateMerge } from './duplicate-merger';
-import {
-  ActionExecutor,
-  READ_ONLY_ACTIONS,
-  acquireWakeLock,
-  releaseWakeLock,
-} from './executor';
-import {
-  filterMediaSinglePass,
-  needsExtendedInfo,
-  normalizeStringList,
-  sortMediaItems,
-  validateFilter,
-} from './filters';
-import {
-  buildImmichAlbumSyncScript,
-  buildImmichManifest,
-  buildMigrationPreflight,
-  exportMigrationBundle,
-} from './migration-bridge';
+import { ActionExecutor, READ_ONLY_ACTIONS, acquireWakeLock, releaseWakeLock } from './executor';
+import { filterMediaSinglePass, needsExtendedInfo, normalizeStringList, sortMediaItems, validateFilter } from './filters';
+import { buildImmichAlbumSyncScript, buildImmichManifest, buildMigrationPreflight, exportMigrationBundle } from './migration-bridge';
+import { buildAccountSnapshot, diffAccountLibraries, parseAccountSnapshot } from './multi-account-diff';
+import { BUILTIN_PLAYBOOKS, executePlaybook, simulatePlaybook, validatePlaybook } from './playbooks';
 import { forecastStorageQuota } from './quota-forecast';
 import { analyzeStorage, generateFilterDescription } from './recipes';
 import { auditSharedLibraryQuota } from './shared-audit';
+import { chunkArray, getEffectiveItemBytes } from './shared';
 import { findExactDuplicates, findSimilarItems } from './similarity';
-import {
-  applyTakeoutReconciliation,
-  parseTakeoutInput,
-  reconcileTakeoutAgainstCloud,
-} from './takeout-reconciler';
+import { applyTakeoutReconciliation, parseTakeoutInput, reconcileTakeoutAgainstCloud } from './takeout-reconciler';
 
-export const TOOLBOX_VERSION = '2.0.1';
+export const TOOLBOX_VERSION = '3.0.0';
 
 const VALID_ACTION_IDS: ReadonlySet<string> = new Set<ActionId>([
-  'toExistingAlbum',
-  'toNewAlbum',
-  'removeFromAlbum',
-  'toTrash',
-  'restoreTrash',
-  'toArchive',
-  'unArchive',
-  'toFavorite',
-  'unFavorite',
-  'lock',
-  'unLock',
-  'copyDescFromOther',
-  'setDateFromFilename',
-  'exportMetadata',
-  'exportJson',
-  'deleteGeoData',
-  'setGeoData',
+  'toExistingAlbum', 'toNewAlbum', 'removeFromAlbum', 'toTrash', 'restoreTrash',
+  'toArchive', 'unArchive', 'toFavorite', 'unFavorite', 'lock', 'unLock',
+  'copyDescFromOther', 'setDateFromFilename', 'exportMetadata', 'exportJson',
+  'deleteGeoData', 'setGeoData',
 ]);
 
+const RECONCILE_PATCHES: Partial<Record<ActionId, Partial<MediaItem>>> = {
+  toArchive: { isArchived: true }, unArchive: { isArchived: false },
+  toFavorite: { isFavorite: true }, unFavorite: { isFavorite: false },
+};
+
 export interface ToolboxCoreOptions {
-  api?: PhotosApiClient;
-  store?: LibraryIndexStore;
-  syncEngine?: DeltaSyncEngine;
-  executor?: ActionExecutor;
-  dateRestorer?: DateRestorerEngine;
-  account?: string;
+  api?: PhotosApiClient; store?: LibraryIndexStore; syncEngine?: DeltaSyncEngine;
+  executor?: ActionExecutor; dateRestorer?: DateRestorerEngine; account?: string;
   settings?: Partial<EngineSettings>;
-  onProgress?: (event: ProgressEvent) => void;
-  onLog?: (level: LogLevel, message: string) => void;
-  /** Optional provider for albumKey -> Set<mediaKey|dedupKey> (e.g. demo or cached map) */
+  onProgress?: (event: ProgressEvent) => void; onLog?: (level: LogLevel, message: string) => void;
   albumMembershipProvider?: () => Promise<Map<string, Set<string>>>;
 }
-
 export interface GlobalToolboxHandle {
-  core: ToolboxCore;
-  api: PhotosApiClient;
-  store: LibraryIndexStore;
-  dateRestorer: DateRestorerEngine;
-  version: string;
+  core: ToolboxCore; api: PhotosApiClient; store: LibraryIndexStore; dateRestorer: DateRestorerEngine; version: string;
 }
+interface AbortSignalFlag { aborted: boolean; }
 
-interface AbortSignalFlag {
-  aborted: boolean;
-}
-
-/**
- * Runs `workerFn` across `items` with bounded concurrency, rejecting as soon as
- * the first error occurs and flagging `signal.aborted = true` so sibling workers
- * stop scheduling further work.
- */
+/** Bounded-concurrency fan-out rejecting on first error and signaling siblings to stop. */
 export async function allOrFirstError<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  workerFn: (item: T, signal: AbortSignalFlag) => Promise<R>
+  items: readonly T[], concurrency: number, workerFn: (item: T, signal: AbortSignalFlag) => Promise<R>
 ): Promise<R[]> {
   if (items.length === 0) return [];
   const results = new Array<R>(items.length);
   const signal: AbortSignalFlag = { aborted: false };
-  let nextIdx = 0;
-  let firstError: unknown = null;
-  let hasError = false;
+  let nextIdx = 0, firstError: unknown = null, hasError = false;
+  const count = Math.min(Math.max(1, Math.floor(concurrency)), items.length);
 
-  const workerCount = Math.min(Math.max(1, Math.floor(concurrency)), items.length);
-
-  const worker = async (): Promise<void> => {
+  await Promise.all(Array.from({ length: count }, async () => {
     while (!signal.aborted && nextIdx < items.length) {
       const idx = nextIdx++;
-      try {
-        results[idx] = await workerFn(items[idx], signal);
-      } catch (err: unknown) {
-        if (!hasError) {
-          hasError = true;
-          firstError = err;
-          signal.aborted = true;
-        }
+      try { results[idx] = await workerFn(items[idx], signal); }
+      catch (err) {
+        if (!hasError) { hasError = true; firstError = err; signal.aborted = true; }
         return;
       }
     }
-  };
-
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  if (hasError) {
-    throw firstError;
-  }
+  }));
+  if (hasError) throw firstError;
   return results;
 }
 
-const RECONCILE_FLAG_PATCHES: Partial<Record<ActionId, Partial<MediaItem>>> = {
-  toArchive: { isArchived: true },
-  unArchive: { isArchived: false },
-  toFavorite: { isFavorite: true },
-  unFavorite: { isFavorite: false },
-};
+const resolveDefaultAccount = (): string => { try { return getSessionContext().account || 'default'; } catch { return 'default'; } };
+const needsEnrich = (i: MediaItem): boolean =>
+  i.enrichedAt == null && i.size == null && i.spaceTaken == null && i.takesUpSpace == null && i.isOriginalQuality == null && i.fileName == null;
 
-function resolveDefaultAccount(): string {
-  try {
-    const ctx = getSessionContext();
-    return ctx.account || 'default';
-  } catch {
-    return 'default';
-  }
-}
-
-function itemNeedsEnrichment(item: MediaItem): boolean {
-  return (
-    item.enrichedAt == null &&
-    item.size == null &&
-    item.spaceTaken == null &&
-    item.takesUpSpace == null &&
-    item.isOriginalQuality == null &&
-    item.fileName == null
-  );
-}
-
-function validateExecutionOptions(options: ActionExecutionOptions): void {
-  if (!VALID_ACTION_IDS.has(options.actionId)) {
-    throw new Error(`Unsupported action: "${String(options.actionId)}"`);
-  }
-
-  const filterError = validateFilter(options.filter);
-  if (filterError) {
-    throw new Error(filterError);
-  }
-
-  if (
-    !options.preloadedItems &&
-    options.source === 'search' &&
-    (!options.filter.searchQuery || options.filter.searchQuery.trim().length === 0)
-  ) {
+function validateExecutionOptions(opts: ActionExecutionOptions): void {
+  if (!VALID_ACTION_IDS.has(opts.actionId)) throw new Error(`Unsupported action: "${String(opts.actionId)}"`);
+  const fErr = validateFilter(opts.filter);
+  if (fErr) throw new Error(fErr);
+  if (!opts.preloadedItems && opts.source === 'search' && !opts.filter.searchQuery?.trim()) {
     throw new Error('Search source requires a non-empty searchQuery.');
   }
-
-  if (options.actionId === 'toExistingAlbum') {
-    if (!options.targetAlbum || !options.targetAlbum.mediaKey?.trim()) {
-      throw new Error('Action "toExistingAlbum" requires a targetAlbum with a valid mediaKey.');
-    }
+  if (opts.actionId === 'toExistingAlbum' && !opts.targetAlbum?.mediaKey?.trim()) {
+    throw new Error('Action "toExistingAlbum" requires a targetAlbum with a valid mediaKey.');
   }
-
-  if (options.actionId === 'toNewAlbum') {
-    if (!options.newTargetAlbumName || options.newTargetAlbumName.trim().length === 0) {
-      throw new Error('Action "toNewAlbum" requires a non-empty newTargetAlbumName.');
-    }
+  if (opts.actionId === 'toNewAlbum' && !opts.newTargetAlbumName?.trim()) {
+    throw new Error('Action "toNewAlbum" requires a non-empty newTargetAlbumName.');
   }
-
-  if (options.actionId === 'setGeoData') {
-    const g = options.geoParams;
-    if (
-      !g ||
-      !Array.isArray(g.center) ||
-      g.center.length < 2 ||
-      !Array.isArray(g.visible1) ||
-      g.visible1.length < 2 ||
-      !Array.isArray(g.visible2) ||
-      g.visible2.length < 2 ||
-      typeof g.scale !== 'number' ||
-      !Number.isFinite(g.scale) ||
-      typeof g.gMapsPlaceId !== 'string' ||
-      g.gMapsPlaceId.trim().length === 0
-    ) {
+  if (opts.actionId === 'setGeoData') {
+    const g = opts.geoParams;
+    if (!g || g.center?.length < 2 || g.visible1?.length < 2 || g.visible2?.length < 2 || !Number.isFinite(g.scale) || !g.gMapsPlaceId?.trim()) {
       throw new Error('Action "setGeoData" requires valid geoParams (center, visible1, visible2, scale, gMapsPlaceId).');
     }
   }
 }
 
-/**
- * Main orchestrator for Google Photos Toolbox: manages run isolation,
- * IndexedDB delta sync, local-first dry-run previews, safe bulk execution,
- * local index reconciliation, and global console/automation API exposure.
- */
+/** Main orchestrator for Google Photos Toolbox: run isolation, sync, preview, execution & Pro tools. */
 export class ToolboxCore {
   readonly api: PhotosApiClient;
   readonly store: LibraryIndexStore;
@@ -249,9 +118,9 @@ export class ToolboxCore {
   private readonly onLog?: (level: LogLevel, message: string) => void;
   private readonly albumMembershipProvider?: () => Promise<Map<string, Set<string>>>;
 
-  // Strict run isolation state.
   private runCounter = 0;
   private activeRunId = 0;
+  private stopEpoch = 0;
   private runInFlight = false;
   private readonly inFlightRunIds = new Set<number>();
   private syncRunId = 0;
@@ -265,489 +134,224 @@ export class ToolboxCore {
 
     this.api = options.api ?? new PhotosApiClient();
     this.store = options.store ?? new LibraryIndexStore(this.accountName);
-    this.syncEngine =
-      options.syncEngine ??
-      new DeltaSyncEngine(this.api, this.store, {
-        isActive: () => this.syncRunId === 0 || this.activeRunId === this.syncRunId,
-        onProgress: this.onProgress,
-        onLog: this.onLog,
-      });
-    this.executor =
-      options.executor ??
-      new ActionExecutor({
-        api: this.api,
-        store: this.store,
-        settings: this.currentSettings,
-        account: this.accountName,
-        onProgress: this.onProgress,
-        onLog: this.onLog,
-      });
-    this.dateRestorer =
-      options.dateRestorer ??
-      new DateRestorerEngine({
-        api: this.api,
-        store: this.store,
-        account: this.accountName,
-        onProgress: this.onProgress,
-        onLog: this.onLog,
-      });
+    this.syncEngine = options.syncEngine ?? new DeltaSyncEngine(this.api, this.store, {
+      isActive: () => this.syncRunId === 0 || this.activeRunId === this.syncRunId,
+      onProgress: this.onProgress, onLog: this.onLog,
+    });
+    const sharedDeps = { api: this.api, store: this.store, account: this.accountName, onProgress: this.onProgress, onLog: this.onLog };
+    this.executor = options.executor ?? new ActionExecutor({ ...sharedDeps, settings: this.currentSettings });
+    this.dateRestorer = options.dateRestorer ?? new DateRestorerEngine(sharedDeps);
   }
 
-  get account(): string {
-    return this.accountName;
-  }
-
-  get settings(): EngineSettings {
-    return { ...this.currentSettings };
-  }
+  get account(): string { return this.accountName; }
+  get settings(): EngineSettings { return { ...this.currentSettings }; }
+  get isBusy(): boolean { return this.runInFlight; }
 
   updateSettings(patch: Partial<EngineSettings>): EngineSettings {
     this.currentSettings = { ...this.currentSettings, ...patch };
     return this.settings;
   }
 
-  get isBusy(): boolean {
-    return this.runInFlight;
-  }
+  stop(): void { this.activeRunId = 0; this.stopEpoch++; }
 
-  /**
-   * Immediately invalidates the active run ID so in-flight work unwinds cleanly
-   * without sending further writes, and allows a newer run to start cleanly.
-   */
-  stop(): void {
-    this.activeRunId = 0;
-  }
-
-  private beginRun(): number {
-    if (this.activeRunId !== 0) {
-      throw new Error('Another task is already running. Stop it before starting a new one.');
-    }
+  private async withRun<T>(useWakeLock: boolean, fn: (runId: number, isActive: () => boolean) => Promise<T>): Promise<T> {
+    if (this.activeRunId !== 0) throw new Error('Another task is already running. Stop it before starting a new one.');
     const runId = ++this.runCounter;
     this.activeRunId = runId;
     this.inFlightRunIds.add(runId);
     this.runInFlight = true;
-    return runId;
-  }
-
-  private isRunActive(runId: number): boolean {
-    return this.activeRunId === runId;
-  }
-
-  private finishRun(runId: number): void {
-    this.inFlightRunIds.delete(runId);
-    if (this.activeRunId === runId) {
-      this.activeRunId = 0;
-    }
-    this.runInFlight = this.inFlightRunIds.size > 0;
-  }
-
-  /**
-   * Synchronizes the local IndexedDB library index in either `'delta'` or `'full'` mode.
-   */
-  async syncIndex(
-    modeOrOptions: 'delta' | 'full' | { mode?: 'delta' | 'full' } = 'delta'
-  ): Promise<IndexStats> {
-    const mode: 'delta' | 'full' =
-      typeof modeOrOptions === 'string'
-        ? modeOrOptions
-        : (modeOrOptions.mode ?? 'delta');
-
-    const runId = this.beginRun();
-    this.syncRunId = runId;
+    const wake = useWakeLock ? await acquireWakeLock() : null;
     try {
-      await this.syncEngine.syncLibrary(mode, {
-        parallelSlices: this.currentSettings.parallelTimeSlices,
-      });
-      return await this.store.getStats();
+      return await fn(runId, () => this.activeRunId === runId);
     } finally {
-      if (this.syncRunId === runId) {
-        this.syncRunId = 0;
-      }
-      this.finishRun(runId);
+      await releaseWakeLock(wake);
+      this.inFlightRunIds.delete(runId);
+      if (this.activeRunId === runId) this.activeRunId = 0;
+      this.runInFlight = this.inFlightRunIds.size > 0;
     }
   }
 
-  /**
-   * Returns all user and shared albums, serving from local IndexedDB cache when
-   * available unless `forceRefresh` is true.
-   */
+  async syncIndex(modeOrOpts: 'delta' | 'full' | { mode?: 'delta' | 'full' } = 'delta'): Promise<IndexStats> {
+    const mode = typeof modeOrOpts === 'string' ? modeOrOpts : (modeOrOpts.mode ?? 'delta');
+    return this.withRun(false, async (runId) => {
+      this.syncRunId = runId;
+      try {
+        await this.syncEngine.syncLibrary(mode, { parallelSlices: this.currentSettings.parallelTimeSlices });
+        return await this.store.getStats();
+      } finally {
+        if (this.syncRunId === runId) this.syncRunId = 0;
+      }
+    });
+  }
+
   async getAlbums(forceRefresh = false): Promise<Album[]> {
     if (!forceRefresh && this.currentSettings.useLocalIndex) {
       const cached = await this.store.getAlbums();
-      if (cached.length > 0) {
-        return cached;
-      }
+      if (cached.length > 0) return cached;
     }
-
-    const rawAlbums = await this.paginateGeneric((pageId) => this.api.getAlbums(pageId));
     const seen = new Set<string>();
-    const albums = rawAlbums.filter((album) => {
-      if (!album.mediaKey || seen.has(album.mediaKey)) return false;
-      seen.add(album.mediaKey);
+    const albums = (await this.paginateGeneric((p) => this.api.getAlbums(p))).filter((a) => {
+      if (!a.mediaKey || seen.has(a.mediaKey)) return false;
+      seen.add(a.mediaKey);
       return true;
     });
-
-    if (this.currentSettings.useLocalIndex) {
-      await this.store.putAlbums(albums, { replace: true });
-    }
+    if (this.currentSettings.useLocalIndex) await this.store.putAlbums(albums, { replace: true });
     return albums;
   }
 
-  /**
-   * Analyzes library storage usage from the local index, optionally including
-   * live Google account quota via `EzwWhf`.
-   */
   async getStorageAnalysis(includeQuota = false): Promise<StorageAnalysis> {
-    const items = await this.store.getAllMedia();
     const quota = includeQuota ? await this.api.getStorageQuota() : undefined;
-    return analyzeStorage(items, quota);
+    if (this.currentSettings.useLocalIndex && typeof this.store.getColumnarIndex === 'function') {
+      return (await this.store.getColumnarIndex()).analyzeStorageFast(quota);
+    }
+    return analyzeStorage(await this.store.getAllMedia(), quota);
   }
 
-  /**
-   * Runs a non-destructive dry-run preview of a source and filter.
-   * Serves 100% locally in milliseconds when `source === 'library'` and the
-   * IndexedDB index is populated (only enriching missing metadata if required).
-   */
   async preview(source: Source, filter: Filter): Promise<DryRunPreview> {
-    const validationError = validateFilter(filter);
-    if (validationError) {
-      throw new Error(validationError);
-    }
-    if (source === 'search' && (!filter.searchQuery || filter.searchQuery.trim().length === 0)) {
-      throw new Error('Search source requires a non-empty searchQuery.');
-    }
-
-    return this.runPreviewInternal(source, filter, () => true, this.currentSettings);
+    const err = validateFilter(filter);
+    if (err) throw new Error(err);
+    if (source === 'search' && !filter.searchQuery?.trim()) throw new Error('Search source requires a non-empty searchQuery.');
+    return this.runPreview(source, filter, () => true, this.currentSettings);
   }
 
-  /**
-   * Validates inputs, resolves matching items (or uses `preloadedItems`),
-   * acquires Wake Lock when enabled, runs `ActionExecutor`, and reconciles
-   * local IndexedDB state for mutations.
-   */
   async execute(options: ActionExecutionOptions): Promise<JobSummary> {
-    // 1. Validate inputs strictly BEFORE reading or running Trash/Locked prep.
     validateExecutionOptions(options);
-
     const startMs = Date.now();
-    const runId = this.beginRun();
-    const isActive = (): boolean => this.isRunActive(runId);
-    const effectiveSettings: EngineSettings = {
-      ...this.currentSettings,
-      ...options.settings,
-    };
+    const settings: EngineSettings = { ...this.currentSettings, ...options.settings };
 
-    let wakeLock: Awaited<ReturnType<typeof acquireWakeLock>> = null;
+    return this.withRun(false, async (_runId, isActive) => {
+      let wake: Awaited<ReturnType<typeof acquireWakeLock>> = null;
+      try {
+        let items = options.preloadedItems
+          ? [...options.preloadedItems]
+          : (await this.runPreview(options.source, options.filter, isActive, settings)).items;
 
-    try {
-      // 2. Resolve items (use preloadedItems to skip re-reading when supplied).
-      let items: MediaItem[];
-      if (options.preloadedItems) {
-        items = [...options.preloadedItems];
-      } else {
-        const previewRes = await this.runPreviewInternal(
-          options.source,
-          options.filter,
-          isActive,
-          effectiveSettings
-        );
-        items = previewRes.items;
+        if (!isActive()) {
+          return {
+            actionId: options.actionId, source: options.source, matchedCount: items.length,
+            appliedCount: 0, failedCount: 0, notProcessedCount: items.length,
+            stopped: true, canary: Boolean(options.canaryOnly), elapsedMs: Date.now() - startMs,
+            failedKeys: [], notProcessedKeys: items.map((i) => i.mediaKey),
+          };
+        }
+        if (options.selectedMediaKeys?.size) items = items.filter((i) => options.selectedMediaKeys!.has(i.mediaKey));
+        if (settings.keepScreenAwake && !READ_ONLY_ACTIONS.has(options.actionId)) wake = await acquireWakeLock();
+
+        const summary = await this.executor.execute({
+          actionId: options.actionId, source: options.source, items,
+          targetAlbum: options.targetAlbum, newTargetAlbumName: options.newTargetAlbumName,
+          geoParams: options.geoParams, canaryOnly: options.canaryOnly,
+          preserveAlbumOrder: Boolean(options.filter.sortBy || options.filter.sortBySize === 'true'),
+          settings, account: this.accountName, isActive, onProgress: this.onProgress, onLog: this.onLog,
+        });
+
+        if (settings.useLocalIndex && summary.appliedCount > 0) await this.reconcileLocalIndex(options, items, summary);
+        return summary;
+      } finally {
+        await releaseWakeLock(wake);
       }
-
-      if (!isActive()) {
-        return {
-          actionId: options.actionId,
-          source: options.source,
-          matchedCount: items.length,
-          appliedCount: 0,
-          failedCount: 0,
-          notProcessedCount: items.length,
-          stopped: true,
-          canary: Boolean(options.canaryOnly),
-          elapsedMs: Date.now() - startMs,
-          failedKeys: [],
-          notProcessedKeys: items.map((item) => item.mediaKey),
-        };
-      }
-
-      if (options.selectedMediaKeys && options.selectedMediaKeys.size > 0) {
-        items = items.filter((item) => options.selectedMediaKeys!.has(item.mediaKey));
-      }
-
-      // 3. Acquire Wake Lock for mutating operations when enabled.
-      if (effectiveSettings.keepScreenAwake && !READ_ONLY_ACTIONS.has(options.actionId)) {
-        wakeLock = await acquireWakeLock();
-      }
-
-      const preserveAlbumOrder = Boolean(
-        options.filter.sortBy || options.filter.sortBySize === 'true'
-      );
-
-      // 4. Execute through ActionExecutor with per-run isolation guard.
-      const summary = await this.executor.execute({
-        actionId: options.actionId,
-        source: options.source,
-        items,
-        targetAlbum: options.targetAlbum,
-        newTargetAlbumName: options.newTargetAlbumName,
-        geoParams: options.geoParams,
-        canaryOnly: options.canaryOnly,
-        preserveAlbumOrder,
-        settings: effectiveSettings,
-        account: this.accountName,
-        isActive,
-        onProgress: this.onProgress,
-        onLog: this.onLog,
-      });
-
-      // 5. Reconcile local IndexedDB index on successful mutations.
-      if (effectiveSettings.useLocalIndex && summary.appliedCount > 0) {
-        await this.reconcileLocalIndex(options, items, summary);
-      }
-
-      return summary;
-    } finally {
-      await releaseWakeLock(wakeLock);
-      this.finishRun(runId);
-    }
+    });
   }
 
-  /**
-   * Attaches `window.gptb` and backward-compatible `window.gptkApi` / `window.gptkCore`
-   * globals for DevTools, Chrome DevTools MCP, and Playwright MCP workflows.
-   */
   attachGlobalApi(): void {
     const win = getPageWindow();
     if (!win) return;
-
-    const handle: GlobalToolboxHandle = {
-      core: this,
-      api: this.api,
-      store: this.store,
-      dateRestorer: this.dateRestorer,
-      version: TOOLBOX_VERSION,
-    };
-
-    win.gptb = handle;
+    win.gptb = { core: this, api: this.api, store: this.store, dateRestorer: this.dateRestorer, version: TOOLBOX_VERSION } satisfies GlobalToolboxHandle;
     win.gptkApi = this.api;
     win.gptkCore = this;
   }
 
-  private async runPreviewInternal(
-    source: Source,
-    filter: Filter,
-    isActive: () => boolean,
-    settings: EngineSettings
-  ): Promise<DryRunPreview> {
+  private async runPreview(source: Source, filter: Filter, isActive: () => boolean, settings: EngineSettings): Promise<DryRunPreview> {
     const startMs = Date.now();
     const filterDescription = generateFilterDescription(filter);
-    const requiresExtended = needsExtendedInfo(filter);
-
     let fromLocalIndex = false;
     let items: MediaItem[] = [];
 
     if (source === 'library' && settings.useLocalIndex) {
-      const localItems = await this.store.getAllMedia();
-      if (localItems.length > 0) {
-        fromLocalIndex = true;
-        items = localItems;
-      }
+      const local = await this.store.getAllMedia();
+      if (local.length > 0) { fromLocalIndex = true; items = local; }
     }
+    if (!fromLocalIndex) items = await this.fetchSourceItems(source, filter, isActive, settings);
 
-    if (!fromLocalIndex) {
-      items = await this.fetchSourceItems(source, filter, isActive, settings);
-    }
-
-    const emptyPreview = (): DryRunPreview => ({
-      source,
-      filterDescription,
-      items: [],
-      totalCount: 0,
-      totalBytes: 0,
-      consumingCount: 0,
-      consumingBytes: 0,
-      elapsedMs: Date.now() - startMs,
-      fromLocalIndex,
+    const empty = (): DryRunPreview => ({
+      source, filterDescription, items: [], totalCount: 0, totalBytes: 0,
+      consumingCount: 0, consumingBytes: 0, elapsedMs: Date.now() - startMs, fromLocalIndex,
     });
+    if (!isActive()) return empty();
+    if (needsExtendedInfo(filter) && items.length > 0) items = await this.enrichMissingItems(items, settings, isActive, fromLocalIndex);
+    if (!isActive()) return empty();
 
-    if (!isActive()) return emptyPreview();
-
-    // Enrich missing extended info only when required by filter/sort.
-    if (requiresExtended && items.length > 0) {
-      items = await this.enrichMissingItems(items, settings, isActive, fromLocalIndex);
-    }
-
-    if (!isActive()) return emptyPreview();
-
-    // Optional exclusions (albumsExclude, excludeShared).
     const excludedDedupKeys = await this.collectExcludedDedupKeys(filter, isActive, settings);
+    if (!isActive()) return empty();
 
-    if (!isActive()) return emptyPreview();
+    const filterOpts = { excludedDedupKeys: excludedDedupKeys.size > 0 ? excludedDedupKeys : undefined };
+    let filtered = sortMediaItems(
+      fromLocalIndex && typeof this.store.getColumnarIndex === 'function'
+        ? (await this.store.getColumnarIndex()).queryItems(filter, filterOpts)
+        : filterMediaSinglePass(items, filter, filterOpts),
+      filter
+    );
 
-    // Single-pass fused filtering + sorting.
-    let filtered = filterMediaSinglePass(items, filter, {
-      excludedDedupKeys: excludedDedupKeys.size > 0 ? excludedDedupKeys : undefined,
-    });
-
-    filtered = sortMediaItems(filtered, filter);
-
-    // Exact or visual similarity clustering.
     let clusters: SimilarityCluster[] | undefined;
     if (filter.exactDuplicates) {
       clusters = findExactDuplicates(filtered);
       filtered = clusters.flatMap((c) => c.all);
     } else if (filter.similarityThreshold?.trim()) {
-      const simResult = await findSimilarItems(filtered, filter, {
-        concurrency: settings.similarityConcurrency,
-        store: settings.useLocalIndex ? this.store : undefined,
-        isActive,
-        onProgress: this.onProgress,
-        onLog: this.onLog,
+      const sim = await findSimilarItems(filtered, filter, {
+        concurrency: settings.similarityConcurrency, store: settings.useLocalIndex ? this.store : undefined,
+        isActive, onProgress: this.onProgress, onLog: this.onLog,
       });
-      clusters = simResult.clusters;
-      filtered = simResult.flattened;
+      clusters = sim.clusters;
+      filtered = sim.flattened;
     }
 
-    // Compute single-pass preview totals.
-    let totalBytes = 0;
-    let consumingCount = 0;
-    let consumingBytes = 0;
-
-    for (let i = 0; i < filtered.length; i++) {
-      const item = filtered[i];
-      const itemBytes =
-        typeof item.size === 'number' && item.size > 0
-          ? item.size
-          : typeof item.spaceTaken === 'number' && item.spaceTaken > 0
-            ? item.spaceTaken
-            : 0;
-      totalBytes += itemBytes;
-
+    let totalBytes = 0, consumingCount = 0, consumingBytes = 0;
+    for (const item of filtered) {
+      const bytes = getEffectiveItemBytes(item);
+      totalBytes += bytes;
       if (item.takesUpSpace === true) {
         consumingCount++;
-        consumingBytes +=
-          typeof item.spaceTaken === 'number' && item.spaceTaken > 0
-            ? item.spaceTaken
-            : itemBytes;
-      } else if (
-        item.takesUpSpace == null &&
-        typeof item.spaceTaken === 'number' &&
-        item.spaceTaken > 0
-      ) {
+        consumingBytes += typeof item.spaceTaken === 'number' && item.spaceTaken > 0 ? item.spaceTaken : bytes;
+      } else if (item.takesUpSpace == null && typeof item.spaceTaken === 'number' && item.spaceTaken > 0) {
         consumingCount++;
         consumingBytes += item.spaceTaken;
       }
     }
 
     return {
-      source,
-      filterDescription,
-      items: filtered,
-      totalCount: filtered.length,
-      totalBytes,
-      consumingCount,
-      consumingBytes,
-      ...(clusters ? { clusters } : {}),
-      elapsedMs: Date.now() - startMs,
-      fromLocalIndex,
+      source, filterDescription, items: filtered, totalCount: filtered.length,
+      totalBytes, consumingCount, consumingBytes, ...(clusters ? { clusters } : {}),
+      elapsedMs: Date.now() - startMs, fromLocalIndex,
     };
   }
 
-  private async fetchSourceItems(
-    source: Source,
-    filter: Filter,
-    isActive: () => boolean,
-    settings: EngineSettings
-  ): Promise<MediaItem[]> {
-    switch (source) {
-      case 'library': {
-        if (filter.dateType === 'uploaded') {
-          return this.paginateGeneric(
-            (pageId) => this.api.getItemsByUploadedDate(pageId),
-            isActive
-          );
-        }
-        return this.paginateGeneric(
-          (pageId) => this.api.getItemsByTakenDate(null, null, pageId, 500),
-          isActive
-        );
-      }
+  private async fetchSourceItems(source: Source, filter: Filter, isActive: () => boolean, settings: EngineSettings): Promise<MediaItem[]> {
+    const simple: Partial<Record<Source, (pageId: string | null) => Promise<{ items?: MediaItem[]; nextPageId?: string }>>> = {
+      library: (p) => filter.dateType === 'uploaded' ? this.api.getItemsByUploadedDate(p) : this.api.getItemsByTakenDate(null, null, p, 500),
+      search: (p) => this.api.search(filter.searchQuery?.trim() ?? '', p),
+      trash: (p) => this.api.getTrashItems(p),
+      lockedFolder: (p) => this.api.getLockedFolderItems(p),
+      favorites: (p) => this.api.getFavoriteItems(p),
+    };
+    if (simple[source]) return this.paginateGeneric(simple[source]!, isActive);
 
-      case 'search': {
-        const query = filter.searchQuery?.trim() ?? '';
-        return this.paginateGeneric(
-          (pageId) => this.api.search(query, pageId),
-          isActive
-        );
-      }
-
-      case 'trash':
-        return this.paginateGeneric(
-          (pageId) => this.api.getTrashItems(pageId),
-          isActive
-        );
-
-      case 'lockedFolder':
-        return this.paginateGeneric(
-          (pageId) => this.api.getLockedFolderItems(pageId),
-          isActive
-        );
-
-      case 'favorites':
-        return this.paginateGeneric(
-          (pageId) => this.api.getFavoriteItems(pageId),
-          isActive
-        );
-
-      case 'albums': {
-        const allAlbums = await this.getAlbums();
-        const albumMap = new Map<string, Album>(
-          allAlbums.map((album) => [album.mediaKey, album])
-        );
-        const includeKeys = normalizeStringList(filter.albumsInclude);
-        const targetKeys =
-          includeKeys.length > 0
-            ? includeKeys
-            : allAlbums.map((album) => album.mediaKey);
-
-        const perAlbum = await allOrFirstError(
-          targetKeys,
-          settings.maxConcurrentBatchApiReq,
-          async (albumKey, signal) => {
-            const meta = albumMap.get(albumKey);
-            return this.fetchAlbumItems(
-              albumKey,
-              meta?.title,
-              meta?.isShared,
-              meta?.authKey ?? null,
-              () => isActive() && !signal.aborted
-            );
-          }
-        );
-
-        return perAlbum.flat();
-      }
-
-      case 'sharedLinks': {
-        const links = await this.fetchAllSharedLinks(isActive);
-        const perLink = await allOrFirstError(
-          links,
-          settings.maxConcurrentBatchApiReq,
-          async (link, signal) =>
-            this.fetchAlbumItems(
-              link.mediaKey,
-              undefined,
-              true,
-              link.linkId ?? null,
-              () => isActive() && !signal.aborted
-            )
-        );
-        return perLink.flat();
-      }
-
-      default:
-        throw new Error(`Unsupported source: "${String(source)}"`);
+    if (source === 'albums') {
+      const allAlbums = await this.getAlbums();
+      const map = new Map(allAlbums.map((a) => [a.mediaKey, a]));
+      const inc = normalizeStringList(filter.albumsInclude);
+      const keys = inc.length > 0 ? inc : allAlbums.map((a) => a.mediaKey);
+      return (await allOrFirstError(keys, settings.maxConcurrentBatchApiReq, (k, sig) => {
+        const meta = map.get(k);
+        return this.fetchAlbumItems(k, meta?.title, meta?.isShared, meta?.authKey ?? null, () => isActive() && !sig.aborted);
+      })).flat();
     }
+    if (source === 'sharedLinks') {
+      const links = await this.paginateGeneric((p) => this.api.getSharedLinks(p), isActive);
+      return (await allOrFirstError(links, settings.maxConcurrentBatchApiReq, (link, sig) =>
+        this.fetchAlbumItems(link.mediaKey, undefined, true, link.linkId ?? null, () => isActive() && !sig.aborted)
+      )).flat();
+    }
+    throw new Error(`Unsupported source: "${String(source)}"`);
   }
 
   private async paginateGeneric<T>(
@@ -756,491 +360,270 @@ export class ToolboxCore {
   ): Promise<T[]> {
     const items: T[] = [];
     let pageId: string | null = null;
-
     while (isActive()) {
       const page = await fetchPage(pageId);
-      if (page.items) {
-        for (let i = 0; i < page.items.length; i++) {
-          items.push(page.items[i]);
-        }
-      }
+      if (page.items) items.push(...page.items);
       const next = page.nextPageId ?? null;
       if (!next || next === pageId) break;
       pageId = next;
     }
-
     return items;
   }
 
-  private async fetchAlbumItems(
-    albumMediaKey: string,
-    title: string | undefined,
-    isShared: boolean | undefined,
-    authKey: string | null,
-    isActive: () => boolean
-  ): Promise<MediaItem[]> {
+  private async fetchAlbumItems(albumKey: string, title: string | undefined, isShared: boolean | undefined, authKey: string | null, isActive: () => boolean): Promise<MediaItem[]> {
     const items: MediaItem[] = [];
-    let pageId: string | null = null;
-    let resolvedTitle = title;
-    let resolvedShared = Boolean(isShared);
-
+    let pageId: string | null = null, resTitle = title, resShared = Boolean(isShared);
     while (isActive()) {
-      const page = await this.api.getAlbumPage(albumMediaKey, pageId, authKey);
-      if (!resolvedTitle && page.title) {
-        resolvedTitle = page.title;
-      }
-      if (!resolvedShared && (page.authKey || (page.members && page.members.length > 1))) {
-        resolvedShared = true;
-      }
-      if (page.items) {
-        for (let i = 0; i < page.items.length; i++) {
-          items.push({
-            ...page.items[i],
-            sourceAlbumMediaKey: albumMediaKey,
-            sourceAlbumTitle: resolvedTitle,
-            sourceAlbumIsShared: resolvedShared,
-          });
-        }
+      const page = await this.api.getAlbumPage(albumKey, pageId, authKey);
+      if (!resTitle && page.title) resTitle = page.title;
+      if (!resShared && (page.authKey || (page.members && page.members.length > 1))) resShared = true;
+      for (const it of page.items ?? []) {
+        items.push({ ...it, sourceAlbumMediaKey: albumKey, sourceAlbumTitle: resTitle, sourceAlbumIsShared: resShared });
       }
       const next = page.nextPageId ?? null;
       if (!next || next === pageId) break;
       pageId = next;
     }
-
     return items;
   }
 
-  private async fetchAllSharedLinks(isActive: () => boolean): Promise<SharedLink[]> {
-    return this.paginateGeneric((pageId) => this.api.getSharedLinks(pageId), isActive);
-  }
-
-  private async collectExcludedDedupKeys(
-    filter: Filter,
-    isActive: () => boolean,
-    settings: EngineSettings
-  ): Promise<Set<string>> {
+  private async collectExcludedDedupKeys(filter: Filter, isActive: () => boolean, settings: EngineSettings): Promise<Set<string>> {
     const excluded = new Set<string>();
-    const excludeAlbumKeys = normalizeStringList(filter.albumsExclude);
-    const excludeShared = filter.excludeShared === 'true';
+    const excAlbums = normalizeStringList(filter.albumsExclude);
+    const excShared = filter.excludeShared === 'true';
+    if (excAlbums.length === 0 && !excShared) return excluded;
 
-    if (excludeAlbumKeys.length === 0 && !excludeShared) {
-      return excluded;
+    const albumKeys = new Set(excAlbums);
+    let links: SharedLink[] = [];
+    if (excShared) {
+      const [albums, sharedLinks] = await Promise.all([this.getAlbums(), this.paginateGeneric((p) => this.api.getSharedLinks(p), isActive)]);
+      for (const a of albums) if (a.isShared && a.mediaKey) albumKeys.add(a.mediaKey);
+      links = sharedLinks;
     }
-
-    const albumKeySet = new Set<string>(excludeAlbumKeys);
-    let sharedLinks: SharedLink[] = [];
-
-    if (excludeShared) {
-      const [albums, links] = await Promise.all([
-        this.getAlbums(),
-        this.fetchAllSharedLinks(isActive),
-      ]);
-      for (const album of albums) {
-        if (album.isShared && album.mediaKey) {
-          albumKeySet.add(album.mediaKey);
-        }
-      }
-      sharedLinks = links;
-    }
-
-    const targets: Array<{ mediaKey: string; isShared?: boolean; authKey: string | null }> = [
-      ...Array.from(albumKeySet, (mediaKey) => ({ mediaKey, authKey: null })),
-      ...sharedLinks.map((link) => ({
-        mediaKey: link.mediaKey,
-        isShared: true,
-        authKey: link.linkId ?? null,
-      })),
+    const targets = [
+      ...Array.from(albumKeys, (mediaKey) => ({ mediaKey, isShared: undefined as boolean | undefined, authKey: null as string | null })),
+      ...links.map((l) => ({ mediaKey: l.mediaKey, isShared: true as boolean | undefined, authKey: l.linkId ?? null })),
     ];
-
     if (targets.length > 0 && isActive()) {
-      const fetched = await allOrFirstError(
-        targets,
-        settings.maxConcurrentBatchApiReq,
-        (target, signal) =>
-          this.fetchAlbumItems(
-            target.mediaKey,
-            undefined,
-            target.isShared,
-            target.authKey,
-            () => isActive() && !signal.aborted
-          )
+      const fetched = await allOrFirstError(targets, settings.maxConcurrentBatchApiReq, (t, sig) =>
+        this.fetchAlbumItems(t.mediaKey, undefined, t.isShared, t.authKey, () => isActive() && !sig.aborted)
       );
-      for (const item of fetched.flat()) {
-        if (item.dedupKey) excluded.add(item.dedupKey);
-      }
+      for (const it of fetched.flat()) if (it.dedupKey) excluded.add(it.dedupKey);
     }
-
     return excluded;
   }
 
-  private async enrichMissingItems(
-    items: MediaItem[],
-    settings: EngineSettings,
-    isActive: () => boolean,
-    persistToStore: boolean
-  ): Promise<MediaItem[]> {
-    const missingKeys: string[] = [];
+  private async enrichMissingItems(items: MediaItem[], settings: EngineSettings, isActive: () => boolean, persist: boolean): Promise<MediaItem[]> {
     const seen = new Set<string>();
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (itemNeedsEnrichment(item) && !seen.has(item.mediaKey)) {
-        seen.add(item.mediaKey);
-        missingKeys.push(item.mediaKey);
-      }
-    }
-
-    if (missingKeys.length === 0) {
-      return items;
-    }
-
-    const chunkSize = Math.max(1, settings.infoSize);
-    const chunks: string[][] = [];
-    for (let i = 0; i < missingKeys.length; i += chunkSize) {
-      chunks.push(missingKeys.slice(i, i + chunkSize));
-    }
+    const missingKeys = items.filter((it) => needsEnrich(it) && !seen.has(it.mediaKey) && Boolean(seen.add(it.mediaKey))).map((it) => it.mediaKey);
+    if (missingKeys.length === 0) return items;
 
     const infoByKey = new Map<string, Awaited<ReturnType<PhotosApiClient['getBatchMediaInfo']>>[number]>();
+    await allOrFirstError(chunkArray(missingKeys, settings.infoSize), settings.maxConcurrentBatchApiReq, async (chunk, sig) => {
+      if (!isActive() || sig.aborted) return;
+      for (const entry of await this.api.getBatchMediaInfo(chunk)) if (entry?.mediaKey) infoByKey.set(entry.mediaKey, entry);
+    });
 
-    await allOrFirstError(
-      chunks,
-      settings.maxConcurrentBatchApiReq,
-      async (chunk, signal) => {
-        if (!isActive() || signal.aborted) return;
-        const batch = await this.api.getBatchMediaInfo(chunk);
-        for (let i = 0; i < batch.length; i++) {
-          const entry = batch[i];
-          if (entry && entry.mediaKey) {
-            infoByKey.set(entry.mediaKey, entry);
-          }
-        }
-      }
-    );
-
-    const enrichedAt = Date.now();
-    const updatedToStore: MediaItem[] = [];
-    const result: MediaItem[] = new Array(items.length);
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
+    const now = Date.now();
+    const toStore: MediaItem[] = [];
+    const result = items.map((item) => {
       const info = infoByKey.get(item.mediaKey);
-      if (info) {
-        const merged: MediaItem = {
-          ...item,
-          descriptionFull: info.descriptionFull ?? item.descriptionFull,
-          fileName: info.fileName ?? item.fileName,
-          size: info.size ?? item.size,
-          takesUpSpace: info.takesUpSpace !== undefined ? info.takesUpSpace : item.takesUpSpace,
-          spaceTaken: info.spaceTaken ?? item.spaceTaken,
-          isOriginalQuality:
-            info.isOriginalQuality !== undefined ? info.isOriginalQuality : item.isOriginalQuality,
-          timestamp: info.timestamp ?? item.timestamp,
-          timezoneOffset: info.timezoneOffset ?? item.timezoneOffset,
-          creationTimestamp: info.creationTimestamp ?? item.creationTimestamp,
-          enrichedAt,
-        };
-        result[i] = merged;
-        updatedToStore.push(merged);
-      } else {
-        result[i] = item;
-      }
-    }
-
-    if (persistToStore && updatedToStore.length > 0) {
-      await this.store.putMediaBatch(updatedToStore);
-    }
-
+      if (!info) return item;
+      const merged = applyBulkMediaInfo(item, info, now);
+      toStore.push(merged);
+      return merged;
+    });
+    if (persist && toStore.length > 0) await this.store.putMediaBatch(toStore);
     return result;
   }
 
-  private async reconcileLocalIndex(
-    options: ActionExecutionOptions,
-    items: MediaItem[],
-    summary: JobSummary
-  ): Promise<void> {
-    const working =
-      options.canaryOnly && items.length > 0 ? [items[0]] : items;
-    const failedSet = new Set(summary.failedKeys);
-    const notProcessedSet = new Set(summary.notProcessedKeys);
+  private async reconcileLocalIndex(options: ActionExecutionOptions, items: MediaItem[], summary: JobSummary): Promise<void> {
+    const working = options.canaryOnly && items.length > 0 ? [items[0]] : items;
+    const failed = new Set(summary.failedKeys), skipped = new Set(summary.notProcessedKeys);
+    const applied = working.filter((it) => !failed.has(it.mediaKey) && !skipped.has(it.mediaKey));
+    if (applied.length === 0) return;
 
-    const appliedItems = working.filter(
-      (item) => !failedSet.has(item.mediaKey) && !notProcessedSet.has(item.mediaKey)
-    );
-    if (appliedItems.length === 0) return;
-
-    const { actionId } = options;
-    if (actionId === 'toTrash' || actionId === 'lock') {
-      await this.store.deleteMediaKeys(appliedItems.map((item) => item.mediaKey));
-      return;
-    }
-
-    const flagPatch = RECONCILE_FLAG_PATCHES[actionId];
-    if (flagPatch) {
-      await this.store.putMediaBatch(
-        appliedItems.map((item) => ({ ...item, ...flagPatch }))
-      );
-      return;
-    }
-
-    if (actionId === 'copyDescFromOther' || actionId === 'setDateFromFilename') {
-      await this.store.putMediaBatch(appliedItems);
+    if (options.actionId === 'toTrash' || options.actionId === 'lock') {
+      await this.store.deleteMediaKeys(applied.map((i) => i.mediaKey));
+    } else if (RECONCILE_PATCHES[options.actionId]) {
+      await this.store.putMediaBatch(applied.map((i) => ({ ...i, ...RECONCILE_PATCHES[options.actionId] })));
+    } else if (options.actionId === 'copyDescFromOther' || options.actionId === 'setDateFromFilename') {
+      await this.store.putMediaBatch(applied);
     }
   }
 
-  // =========================================================================
-  // v2.0 Pro Toolbox Orchestrators
-  // =========================================================================
+  // --- v2.0 Pro Toolbox Orchestrators ---
 
-  /**
-   * Collects album membership (`albumKey -> Set<mediaKey|dedupKey>`).
-   * Uses `albumMembershipProvider` when configured (e.g. demo mode), otherwise
-   * fetches album pages with bounded concurrency.
-   */
-  async collectAlbumMembership(
-    albums?: readonly Album[],
-    options?: { sharedOnly?: boolean }
-  ): Promise<Map<string, Set<string>>> {
-    if (this.albumMembershipProvider) {
-      return this.albumMembershipProvider();
-    }
-    const targetAlbums = (albums ?? (await this.getAlbums())).filter(
-      (a) => Boolean(a.mediaKey) && (!options?.sharedOnly || a.isShared === true)
-    );
+  async collectAlbumMembership(albums?: readonly Album[], options?: { sharedOnly?: boolean }): Promise<Map<string, Set<string>>> {
+    if (this.albumMembershipProvider) return this.albumMembershipProvider();
+    const targets = (albums ?? (await this.getAlbums())).filter((a) => Boolean(a.mediaKey) && (!options?.sharedOnly || a.isShared === true));
     const membership = new Map<string, Set<string>>();
-    if (targetAlbums.length === 0) return membership;
+    if (targets.length === 0) return membership;
 
-    const fetched = await allOrFirstError(
-      targetAlbums,
-      this.currentSettings.maxConcurrentBatchApiReq,
-      async (album) => {
-        const items = await this.fetchAlbumItems(
-          album.mediaKey,
-          undefined,
-          album.isShared,
-          null,
-          () => true
-        );
-        return { albumKey: album.mediaKey, items };
-      }
-    );
-    for (const entry of fetched) {
+    const fetched = await allOrFirstError(targets, this.currentSettings.maxConcurrentBatchApiReq, async (a) => ({
+      albumKey: a.mediaKey,
+      items: await this.fetchAlbumItems(a.mediaKey, undefined, a.isShared, null, () => true),
+    }));
+    for (const { albumKey, items } of fetched) {
       const keys = new Set<string>();
-      for (const item of entry.items) {
-        if (item.mediaKey) keys.add(item.mediaKey);
-        if (item.dedupKey) keys.add(item.dedupKey);
-      }
-      membership.set(entry.albumKey, keys);
+      for (const it of items) { if (it.mediaKey) keys.add(it.mediaKey); if (it.dedupKey) keys.add(it.dedupKey); }
+      membership.set(albumKey, keys);
     }
     return membership;
   }
 
-  /**
-   * Computes time-series storage burn rate, projected fill date, dynamic
-   * recipe runway recommendations, and 5-dimension Library Health Score.
-   */
   async getQuotaForecast(includeQuota = true): Promise<QuotaForecastReport> {
     await this.store.init();
     const [items, albums, quota] = await Promise.all([
-      this.store.getAllMedia(),
-      this.store.getAlbums(),
+      this.store.getAllMedia(), this.store.getAlbums(),
       includeQuota ? this.api.getStorageQuota().catch(() => null) : Promise.resolve(null),
     ]);
     const membership = this.albumMembershipProvider ? await this.albumMembershipProvider() : undefined;
-    const sharedAudit = auditSharedLibraryQuota(items, albums, membership);
-    return forecastStorageQuota(items, quota, { sharedAudit });
+    return forecastStorageQuota(items, quota, { sharedAudit: auditSharedLibraryQuota(items, albums, membership) });
   }
 
-  /**
-   * Pre-flight completeness report before exporting an Immich / PhotoPrism migration bundle.
-   */
-  async getMigrationPreflight(options?: {
-    includeAlbumMembership?: boolean;
-  }): Promise<{
-    preflight: MigrationPreflightReport;
-    items: MediaItem[];
-    albums: Album[];
-    albumMembership?: Map<string, Set<string>>;
+  async getMigrationPreflight(options?: { includeAlbumMembership?: boolean }): Promise<{
+    preflight: MigrationPreflightReport; items: MediaItem[]; albums: Album[]; albumMembership?: Map<string, Set<string>>;
   }> {
     await this.store.init();
-    const [items, albums] = await Promise.all([
-      this.store.getAllMedia(),
-      this.getAlbums(),
-    ]);
-    const albumMembership =
-      options?.includeAlbumMembership || this.albumMembershipProvider
-        ? await this.collectAlbumMembership(albums)
-        : undefined;
-    const preflight = buildMigrationPreflight(items, albums, albumMembership);
-    return { preflight, items, albums, albumMembership };
+    const [items, albums] = await Promise.all([this.store.getAllMedia(), this.getAlbums()]);
+    const albumMembership = options?.includeAlbumMembership || this.albumMembershipProvider ? await this.collectAlbumMembership(albums) : undefined;
+    return { preflight: buildMigrationPreflight(items, albums, albumMembership), items, albums, albumMembership };
   }
 
-  /**
-   * Exports local library index as Immich manifest (+ optional album sync script),
-   * PhotoPrism / ExifTool JSON sidecars, or portable JSON / CSV.
-   */
   async exportMigration(
     options: Omit<MigrationExportOptions, 'account'> & { includeAlbumMembership?: boolean }
   ): Promise<MigrationExportResult & { immichSyncScript?: string }> {
-    const { items, albums, albumMembership } = await this.getMigrationPreflight({
-      includeAlbumMembership: options.includeAlbumMembership,
-    });
+    const { items, albums, albumMembership } = await this.getMigrationPreflight({ includeAlbumMembership: options.includeAlbumMembership });
     const effectiveMembership = options.albumMembership ?? albumMembership;
-    const result = exportMigrationBundle(items, albums, {
-      ...options,
-      account: this.accountName,
-      albumMembership: effectiveMembership,
-    });
-    let immichSyncScript: string | undefined;
-    if (options.format === 'immich') {
-      const manifest = buildImmichManifest(items, albums, {
-        account: this.accountName,
-        albumMembership: effectiveMembership,
-        exportedAt: options.exportedAt,
-      });
-      immichSyncScript = buildImmichAlbumSyncScript(manifest);
-    }
+    const result = exportMigrationBundle(items, albums, { ...options, account: this.accountName, albumMembership: effectiveMembership });
+    const immichSyncScript = options.format === 'immich'
+      ? buildImmichAlbumSyncScript(buildImmichManifest(items, albums, { account: this.accountName, albumMembership: effectiveMembership, exportedAt: options.exportedAt }))
+      : undefined;
     return { ...result, immichSyncScript };
   }
 
-  /**
-   * Parses `google-takeout-metadata-fixer` / ExifTool / Takeout sidecar / CSV / tuple input
-   * and diffs local corrected dates against the cloud library index.
-   */
-  async reconcileTakeout(
-    rawText: string,
-    options?: TakeoutReconcileOptions
-  ): Promise<{ report: TakeoutReconciliationReport; warnings: string[] }> {
+  async reconcileTakeout(rawText: string, options?: TakeoutReconcileOptions): Promise<{ report: TakeoutReconciliationReport; warnings: string[] }> {
     await this.store.init();
     const parsed = parseTakeoutInput(rawText);
     const cloudItems = await this.store.getAllMedia();
-    const report = reconcileTakeoutAgainstCloud(parsed.entries, cloudItems, parsed.format, {
-      ...options,
-      account: options?.account ?? parsed.account ?? this.accountName,
-    });
-    return { report, warnings: parsed.warnings };
+    return {
+      report: reconcileTakeoutAgainstCloud(parsed.entries, cloudItems, parsed.format, { ...options, account: options?.account ?? parsed.account ?? this.accountName }),
+      warnings: parsed.warnings,
+    };
   }
 
-  /**
-   * Applies Takeout date (and optional description) mismatches via 20x multiplexed RPCs.
-   */
-  async applyTakeoutReconciliation(
-    report: TakeoutReconciliationReport,
-    options?: TakeoutApplyOptions
-  ): Promise<TakeoutApplyResult> {
-    const runId = this.beginRun();
-    const wake = options?.keepScreenAwake !== false ? await acquireWakeLock() : null;
-    try {
-      return await applyTakeoutReconciliation(
+  async applyTakeoutReconciliation(report: TakeoutReconciliationReport, options?: TakeoutApplyOptions): Promise<TakeoutApplyResult> {
+    return this.withRun(options?.keepScreenAwake !== false, (_runId, isActive) =>
+      applyTakeoutReconciliation(
         report,
-        {
-          api: this.api,
-          dateRestorer: this.dateRestorer,
-          store: this.store,
-          isStopped: () => !this.isRunActive(runId),
-        },
-        {
-          ...options,
-          account: options?.account ?? this.accountName,
-          onProgress: options?.onProgress ?? this.onProgress,
-          onLog: options?.onLog ?? this.onLog,
-        }
-      );
-    } finally {
-      await releaseWakeLock(wake);
-      this.finishRun(runId);
-    }
+        { api: this.api, dateRestorer: this.dateRestorer, store: this.store, isStopped: () => !isActive() },
+        { ...options, account: options?.account ?? this.accountName, onProgress: options?.onProgress ?? this.onProgress, onLog: options?.onLog ?? this.onLog }
+      )
+    );
   }
 
-  /**
-   * Plans non-lossy duplicate merges (winner metadata union before trashing losers).
-   */
   async planDuplicateMerge(
     clusters?: readonly SimilarityCluster[],
     options?: DuplicateMergeOptions & { includeAlbumMembership?: boolean }
   ): Promise<DuplicateMergePlan> {
     await this.store.init();
-    const [items, albums] = await Promise.all([
-      this.store.getAllMedia(),
-      this.getAlbums(),
-    ]);
+    const [items, albums] = await Promise.all([this.store.getAllMedia(), this.getAlbums()]);
     const targetClusters = clusters ?? findExactDuplicates(items);
-    const membership =
-      options?.albumMembership ??
-      (options?.includeAlbumMembership || this.albumMembershipProvider
-        ? await this.collectAlbumMembership(albums)
-        : undefined);
-    return planDuplicateMerge(targetClusters, {
-      ...options,
-      albums: options?.albums ?? albums,
-      albumMembership: membership,
+    const albumMembership = options?.albumMembership ?? (options?.includeAlbumMembership || this.albumMembershipProvider ? await this.collectAlbumMembership(albums) : undefined);
+    return planDuplicateMerge(targetClusters, { ...options, albums: options?.albums ?? albums, albumMembership });
+  }
+
+  async executeDuplicateMerge(plan: DuplicateMergePlan, options?: DuplicateMergeOptions): Promise<DuplicateMergeResult> {
+    return this.withRun(this.currentSettings.keepScreenAwake, async (_runId, isActive) => {
+      const albums = options?.albums ?? (await this.getAlbums().catch(() => [] as Album[]));
+      return executeDuplicateMerge(
+        plan,
+        { api: this.api, store: this.store, isStopped: () => !isActive(), onProgress: this.onProgress, onLog: this.onLog },
+        { ...options, albums }
+      );
     });
   }
 
-  /**
-   * Executes a DuplicateMergePlan with strict non-lossy ordering: losers in a cluster
-   * are NEVER trashed unless 100% of that cluster's winner metadata upgrades succeed.
-   */
-  async executeDuplicateMerge(
-    plan: DuplicateMergePlan,
-    options?: DuplicateMergeOptions
-  ): Promise<DuplicateMergeResult> {
-    const runId = this.beginRun();
-    const wake = this.currentSettings.keepScreenAwake ? await acquireWakeLock() : null;
-    try {
-      const albums = options?.albums ?? (await this.getAlbums().catch(() => [] as Album[]));
-      return await executeDuplicateMerge(
-        plan,
-        {
-          api: this.api,
-          store: this.store,
-          isStopped: () => !this.isRunActive(runId),
-          onProgress: this.onProgress,
-          onLog: this.onLog,
-        },
-        { ...options, albums }
-      );
-    } finally {
-      await releaseWakeLock(wake);
-      this.finishRun(runId);
-    }
-  }
-
-  /**
-   * Audits shared-album & partner-shared items consuming Google account storage quota.
-   */
   async auditSharedQuota(options?: {
-    includeAlbumMembership?: boolean;
-    partnerActorId?: string;
-    gaiaId?: string;
-    partnerSharedKeys?: ReadonlySet<string>;
+    includeAlbumMembership?: boolean; partnerActorId?: string; gaiaId?: string; partnerSharedKeys?: ReadonlySet<string>;
   }): Promise<SharedQuotaAuditReport> {
     await this.store.init();
-    const [items, albums] = await Promise.all([
-      this.store.getAllMedia(),
-      this.getAlbums(),
-    ]);
-    const membership =
-      options?.includeAlbumMembership || this.albumMembershipProvider
-        ? await this.collectAlbumMembership(albums, { sharedOnly: true })
-        : undefined;
-    let partnerKeys: ReadonlySet<string> | undefined = options?.partnerSharedKeys;
+    const [items, albums] = await Promise.all([this.store.getAllMedia(), this.getAlbums()]);
+    const membership = options?.includeAlbumMembership || this.albumMembershipProvider ? await this.collectAlbumMembership(albums, { sharedOnly: true }) : undefined;
+    let partnerKeys = options?.partnerSharedKeys;
     if (!partnerKeys && options?.partnerActorId && options?.gaiaId) {
-      const actorId = options.partnerActorId;
-      const gaiaId = options.gaiaId;
       try {
-        const partnerItems = await this.paginateGeneric<MediaItem>((pageId) =>
-          this.api.getPartnerSharedMedia(actorId, gaiaId, pageId)
-        );
+        const partnerItems = await this.paginateGeneric<MediaItem>((p) => this.api.getPartnerSharedMedia(options.partnerActorId!, options.gaiaId!, p));
         const collected = new Set<string>();
-        for (const it of partnerItems) {
-          if (it.mediaKey) collected.add(it.mediaKey);
-          if (it.dedupKey) collected.add(it.dedupKey);
-        }
+        for (const it of partnerItems) { if (it.mediaKey) collected.add(it.mediaKey); if (it.dedupKey) collected.add(it.dedupKey); }
         partnerKeys = collected;
-      } catch {
-        // Partner sharing may be unavailable on the account
-      }
+      } catch { /* partner sharing unavailable */ }
     }
     return auditSharedLibraryQuota(items, albums, membership, partnerKeys);
+  }
+
+  // --- v3.0 Pro Expansion Orchestrators ---
+
+  async exportAccountSnapshot(): Promise<AccountSnapshot> {
+    await this.store.init();
+    const [items, albums] = await Promise.all([this.store.getAllMedia(), this.store.getAlbums()]);
+    return buildAccountSnapshot(items, this.accountName, albums);
+  }
+
+  async listLocalAccounts(): Promise<string[]> {
+    await this.store.init();
+    return typeof this.store.listIndexedAccounts === 'function' ? this.store.listIndexedAccounts() : [this.accountName];
+  }
+
+  async diffAgainstAccount(rawOrSnapshot: string | AccountSnapshot, options?: MultiAccountDiffOptions): Promise<MultiAccountDiffReport> {
+    await this.store.init();
+    const primary = await this.store.getAllMedia();
+    const parsed = typeof rawOrSnapshot === 'string' ? parseAccountSnapshot(rawOrSnapshot) : { account: rawOrSnapshot.account, items: rawOrSnapshot.items };
+    return diffAccountLibraries(primary, parsed.items, {
+      ...options, primaryAccount: options?.primaryAccount ?? this.accountName, secondaryAccount: options?.secondaryAccount ?? parsed.account,
+    });
+  }
+
+  async analyzeBurstsAndRoi(options?: BurstTriageOptions): Promise<BurstRoiTriageReport> {
+    await this.store.init();
+    return analyzeBurstsAndStorageRoi(await this.store.getAllMedia(), options);
+  }
+
+  async getPlaybooks(): Promise<AutomationPlaybook[]> {
+    await this.store.init();
+    const custom = (await this.store.getMeta<AutomationPlaybook[]>('custom_playbooks_v1')) ?? [];
+    return [...BUILTIN_PLAYBOOKS, ...custom];
+  }
+
+  async saveCustomPlaybook(pb: AutomationPlaybook): Promise<AutomationPlaybook[]> {
+    const err = validatePlaybook(pb);
+    if (err) throw new Error(err);
+    await this.store.init();
+    const custom = ((await this.store.getMeta<AutomationPlaybook[]>('custom_playbooks_v1')) ?? []).filter((p) => p.id !== pb.id);
+    custom.push(pb);
+    await this.store.setMeta('custom_playbooks_v1', custom);
+    return [...BUILTIN_PLAYBOOKS, ...custom];
+  }
+
+  async deleteCustomPlaybook(id: string): Promise<AutomationPlaybook[]> {
+    await this.store.init();
+    const custom = ((await this.store.getMeta<AutomationPlaybook[]>('custom_playbooks_v1')) ?? []).filter((p) => p.id !== id);
+    await this.store.setMeta('custom_playbooks_v1', custom);
+    return [...BUILTIN_PLAYBOOKS, ...custom];
+  }
+
+  async simulatePlaybook(pb: AutomationPlaybook): Promise<PlaybookSimulationReport> {
+    await this.store.init();
+    const [items, columnarIndex] = await Promise.all([
+      this.store.getAllMedia(),
+      typeof this.store.getColumnarIndex === 'function' ? this.store.getColumnarIndex() : Promise.resolve(undefined),
+    ]);
+    return simulatePlaybook(pb, items, { columnarIndex });
+  }
+
+  async executePlaybook(pb: AutomationPlaybook, options?: { canaryOnly?: boolean }): Promise<PlaybookExecutionResult> {
+    const startEpoch = this.stopEpoch;
+    return executePlaybook(pb, this, { canaryOnly: options?.canaryOnly, isStopped: () => this.stopEpoch !== startEpoch });
   }
 }

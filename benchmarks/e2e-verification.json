@@ -1,21 +1,26 @@
 {
-  "version": "2.0.1",
-  "generatedAt": "2026-12-07T20:41:09.736Z",
-  "totalChecks": 61,
+  "version": "3.0.0",
+  "generatedAt": "2026-12-15T17:12:28.339Z",
+  "totalChecks": 73,
   "browsers": {
     "chromium": {
       "browser": "chromium",
-      "startedAt": "2026-12-07T20:39:31.067Z",
+      "startedAt": "2026-12-15T17:12:09.765Z",
       "checks": [
         {
           "name": "Showcase boot & 50k dataset hydration",
           "status": "PASS",
-          "detail": "50,000 items ready (20 albums, 753.6 GB simulated)"
+          "detail": "50,000 items ready (20 albums, 750.9 GB simulated)"
         },
         {
           "name": "Live in-browser 50k benchmark",
           "status": "PASS",
-          "detail": "2.8× faster | MIH: 9.50ms vs Brute: 51.80ms (200 clusters, exact=true) | 7.1× faster"
+          "detail": "19.0\u00d7 faster | MIH: 1.70ms vs Brute: 31.20ms (200 clusters, exact=true) | 7.5\u00d7 faster"
+        },
+        {
+          "name": "Real Web Worker Transferable 64-bit MIH offload",
+          "status": "PASS",
+          "detail": "mode=worker, offloaded=1"
         },
         {
           "name": "All 5 Desktop/Mobile install tabs interactive",
@@ -30,37 +35,52 @@
         {
           "name": "Desktop Dashboard Quota Forecast, Chart & Health Score",
           "status": "PASS",
-          "detail": "76/100 · Grade C"
+          "detail": "76/100 \u00b7 Grade C"
         },
         {
           "name": "Smart Recipe & 50k Dry-Run Preview",
           "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 44.0ms"
+          "detail": "space-hogs -> 14,876 items (440 GB) in 20.0ms"
         },
         {
           "name": "Actions Canary + inline 2-step confirm",
           "status": "PASS",
-          "detail": "toNewAlbum (Canary) — CompletedMatched: 15132 · Applied: 1 · Failed: 0 · Skipped: 0 · 0.00s"
+          "detail": "toNewAlbum (Canary) \u2014 CompletedMatched: 14876 \u00b7 Applied: 1 \u00b7 Failed: 0 \u00b7 Skipped: 0 \u00b7 0.00s"
         },
         {
           "name": "Pro Tools: Migration Bridge (Immich export)",
           "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-203936.json50,000 assets · 20 albums"
+          "detail": "Exported google-photos-immich-manifest-20261215-171218.json50,000 assets \u00b7 20 albums"
         },
         {
           "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
           "status": "PASS",
-          "detail": "Takeout Apply (Canary) — CompleteDates applied: 1 (failed 0, skipped 7) · Descriptions app"
+          "detail": "Takeout Apply (Canary) \u2014 CompleteDates applied: 1 (failed 0, skipped 7) \u00b7 Descriptions app"
         },
         {
           "name": "Pro Tools: Duplicate Merge (plan -> canary)",
           "status": "PASS",
-          "detail": "Duplicate Merge (Canary) — CompleteClusters: 1/400 · Upgraded: 1 · Trashed: 0 · Spared: 1 "
+          "detail": "Duplicate Merge (Canary) \u2014 CompleteClusters: 1/400 \u00b7 Upgraded: 1 \u00b7 Trashed: 0 \u00b7 Spared: 1 "
         },
         {
           "name": "Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
+        },
+        {
+          "name": "Pro Tools v3.0: Multi-Account Diff",
+          "status": "PASS",
+          "detail": "In Both Accounts1,000demo@photos.sandbox vs secondary-archive@gmail.comDuplicate Waste16.8"
+        },
+        {
+          "name": "Pro Tools v3.0: Burst & ROI Triage",
+          "status": "PASS",
+          "detail": "Burst Groups55144 discardableBurst Reclaimable928 MBTop-100 Pareto Share2.3%12.1 GBLibrary"
+        },
+        {
+          "name": "Pro Tools v3.0: Automation Playbooks (simulate -> canary)",
+          "status": "PASS",
+          "detail": "Playbook Monthly Storage Rescue (Canary) \u2014 CompleteSteps: 3 \u00b7 Applied: 3 \u00b7 Failed: 0 \u00b7 0.2"
         },
         {
           "name": "Date Restorer + Logs & Settings tabs",
@@ -70,7 +90,7 @@
         {
           "name": "Hosted Privacy Policy (/privacy.html)",
           "status": "PASS",
-          "detail": "HTTP 200 · \"Privacy Policy\""
+          "detail": "HTTP 200 \u00b7 \"Privacy Policy\""
         },
         {
           "name": "Mobile showcase layout zero horizontal overflow",
@@ -80,7 +100,7 @@
         {
           "name": "Mobile Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
         },
         {
           "name": "Mobile bottom sheet dimensions & Dry-Run preview",
@@ -90,12 +110,12 @@
         {
           "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
           "status": "PASS",
-          "detail": "backend=indexeddb, 1853.8ms"
+          "detail": "backend=indexeddb, 19.9ms"
         },
         {
           "name": "Real IndexedDB persistence across reload + local preview",
           "status": "PASS",
-          "detail": "1890 matched in 190.5ms"
+          "detail": "1890 matched in 19.7ms"
         },
         {
           "name": "Live SPA /lockedfolder detection",
@@ -113,21 +133,26 @@
           "detail": "0 errors under live strict-dynamic + Trusted Types CSP"
         }
       ],
-      "completedAt": "2026-12-07T20:39:48.450Z"
+      "completedAt": "2026-12-15T17:12:28.339Z"
     },
     "firefox": {
       "browser": "firefox",
-      "startedAt": "2026-12-07T20:39:09.886Z",
+      "startedAt": "2026-12-15T17:12:28.632Z",
       "checks": [
         {
           "name": "Showcase boot & 50k dataset hydration",
           "status": "PASS",
-          "detail": "50,000 items ready (20 albums, 753.6 GB simulated)"
+          "detail": "50,000 items ready (20 albums, 750.9 GB simulated)"
         },
         {
           "name": "Live in-browser 50k benchmark",
           "status": "PASS",
-          "detail": "7.7× faster | MIH: 9.00ms vs Brute: 155.00ms (200 clusters, exact=true) | 9.0× faster"
+          "detail": "29.3\u00d7 faster | MIH: 1.00ms vs Brute: 90.00ms (200 clusters, exact=true) | 5.0\u00d7 faster"
+        },
+        {
+          "name": "Real Web Worker Transferable 64-bit MIH offload",
+          "status": "PASS",
+          "detail": "mode=worker, offloaded=1"
         },
         {
           "name": "All 5 Desktop/Mobile install tabs interactive",
@@ -142,37 +167,52 @@
         {
           "name": "Desktop Dashboard Quota Forecast, Chart & Health Score",
           "status": "PASS",
-          "detail": "76/100 · Grade C"
+          "detail": "76/100 \u00b7 Grade C"
         },
         {
           "name": "Smart Recipe & 50k Dry-Run Preview",
           "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 33.0ms"
+          "detail": "space-hogs -> 14,876 items (440 GB) in 110.0ms"
         },
         {
           "name": "Actions Canary + inline 2-step confirm",
           "status": "PASS",
-          "detail": "toNewAlbum (Canary) — CompletedMatched: 15132 · Applied: 1 · Failed: 0 · Skipped: 0 · 0.00s"
+          "detail": "toNewAlbum (Canary) \u2014 CompletedMatched: 14876 \u00b7 Applied: 1 \u00b7 Failed: 0 \u00b7 Skipped: 0 \u00b7 0.00s"
         },
         {
           "name": "Pro Tools: Migration Bridge (Immich export)",
           "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-203918.json50,000 assets · 20 albums"
+          "detail": "Exported google-photos-immich-manifest-20261215-171235.json50,000 assets \u00b7 20 albums"
         },
         {
           "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
           "status": "PASS",
-          "detail": "Takeout Apply (Canary) — CompleteDates applied: 1 (failed 0, skipped 7) · Descriptions app"
+          "detail": "Takeout Apply (Canary) \u2014 CompleteDates applied: 1 (failed 0, skipped 7) \u00b7 Descriptions app"
         },
         {
           "name": "Pro Tools: Duplicate Merge (plan -> canary)",
           "status": "PASS",
-          "detail": "Duplicate Merge (Canary) — CompleteClusters: 1/400 · Upgraded: 1 · Trashed: 0 · Spared: 1 "
+          "detail": "Duplicate Merge (Canary) \u2014 CompleteClusters: 1/400 \u00b7 Upgraded: 1 \u00b7 Trashed: 0 \u00b7 Spared: 1 "
         },
         {
           "name": "Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
+        },
+        {
+          "name": "Pro Tools v3.0: Multi-Account Diff",
+          "status": "PASS",
+          "detail": "In Both Accounts1,000demo@photos.sandbox vs secondary-archive@gmail.comDuplicate Waste16.8"
+        },
+        {
+          "name": "Pro Tools v3.0: Burst & ROI Triage",
+          "status": "PASS",
+          "detail": "Burst Groups55143 discardableBurst Reclaimable924 MBTop-100 Pareto Share2.3%12.1 GBLibrary"
+        },
+        {
+          "name": "Pro Tools v3.0: Automation Playbooks (simulate -> canary)",
+          "status": "PASS",
+          "detail": "Playbook Monthly Storage Rescue (Canary) \u2014 CompleteSteps: 3 \u00b7 Applied: 3 \u00b7 Failed: 0 \u00b7 0.3"
         },
         {
           "name": "Date Restorer + Logs & Settings tabs",
@@ -182,7 +222,7 @@
         {
           "name": "Hosted Privacy Policy (/privacy.html)",
           "status": "PASS",
-          "detail": "HTTP 200 · \"Privacy Policy\""
+          "detail": "HTTP 200 \u00b7 \"Privacy Policy\""
         },
         {
           "name": "Mobile showcase layout zero horizontal overflow",
@@ -192,7 +232,7 @@
         {
           "name": "Mobile Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
         },
         {
           "name": "Mobile bottom sheet dimensions & Dry-Run preview",
@@ -202,12 +242,12 @@
         {
           "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
           "status": "PASS",
-          "detail": "backend=indexeddb, 619.0ms"
+          "detail": "backend=indexeddb, 32.0ms"
         },
         {
           "name": "Real IndexedDB persistence across reload + local preview",
           "status": "PASS",
-          "detail": "1890 matched in 95.0ms"
+          "detail": "1890 matched in 31.0ms"
         },
         {
           "name": "Live SPA /lockedfolder detection",
@@ -220,21 +260,26 @@
           "detail": "nonce=gptbLiveNonce2026, auto-open + repeat-toggle, 0 CSP violations"
         }
       ],
-      "completedAt": "2026-12-07T20:39:29.444Z"
+      "completedAt": "2026-12-15T17:12:43.604Z"
     },
     "webkit": {
       "browser": "webkit",
-      "startedAt": "2026-12-07T20:39:48.837Z",
+      "startedAt": "2026-12-15T17:12:43.879Z",
       "checks": [
         {
           "name": "Showcase boot & 50k dataset hydration",
           "status": "PASS",
-          "detail": "50,000 items ready (20 albums, 753.6 GB simulated)"
+          "detail": "50,000 items ready (20 albums, 750.9 GB simulated)"
         },
         {
           "name": "Live in-browser 50k benchmark",
           "status": "PASS",
-          "detail": "2.3× faster | MIH: 42.00ms vs Brute: 218.00ms (200 clusters, exact=true) | 3.1× faster"
+          "detail": "140.0\u00d7 faster | MIH: 6.00ms vs Brute: 128.00ms (200 clusters, exact=true) | 3.1\u00d7 faster"
+        },
+        {
+          "name": "Real Web Worker Transferable 64-bit MIH offload",
+          "status": "PASS",
+          "detail": "mode=worker, offloaded=1"
         },
         {
           "name": "All 5 Desktop/Mobile install tabs interactive",
@@ -249,37 +294,52 @@
         {
           "name": "Desktop Dashboard Quota Forecast, Chart & Health Score",
           "status": "PASS",
-          "detail": "76/100 · Grade C"
+          "detail": "76/100 \u00b7 Grade C"
         },
         {
           "name": "Smart Recipe & 50k Dry-Run Preview",
           "status": "PASS",
-          "detail": "space-hogs -> 15,132 items (448 GB) in 103.0ms"
+          "detail": "space-hogs -> 14,876 items (440 GB) in 118.0ms"
         },
         {
           "name": "Actions Canary + inline 2-step confirm",
           "status": "PASS",
-          "detail": "toNewAlbum (Canary) — CompletedMatched: 15132 · Applied: 1 · Failed: 0 · Skipped: 0 · 0.01s"
+          "detail": "toNewAlbum (Canary) \u2014 CompletedMatched: 14876 \u00b7 Applied: 1 \u00b7 Failed: 0 \u00b7 Skipped: 0 \u00b7 0.01s"
         },
         {
           "name": "Pro Tools: Migration Bridge (Immich export)",
           "status": "PASS",
-          "detail": "Exported google-photos-immich-manifest-20261207-204018.json50,000 assets · 20 albums"
+          "detail": "Exported google-photos-immich-manifest-20261215-171259.json50,000 assets \u00b7 20 albums"
         },
         {
           "name": "Pro Tools: Takeout Reconciliation (sample -> diff -> canary)",
           "status": "PASS",
-          "detail": "Takeout Apply (Canary) — CompleteDates applied: 1 (failed 0, skipped 7) · Descriptions app"
+          "detail": "Takeout Apply (Canary) \u2014 CompleteDates applied: 1 (failed 0, skipped 7) \u00b7 Descriptions app"
         },
         {
           "name": "Pro Tools: Duplicate Merge (plan -> canary)",
           "status": "PASS",
-          "detail": "Duplicate Merge (Canary) — CompleteClusters: 1/400 · Upgraded: 1 · Trashed: 0 · Spared: 1 "
+          "detail": "Duplicate Merge (Canary) \u2014 CompleteClusters: 1/400 \u00b7 Upgraded: 1 \u00b7 Trashed: 0 \u00b7 Spared: 1 "
         },
         {
           "name": "Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
+        },
+        {
+          "name": "Pro Tools v3.0: Multi-Account Diff",
+          "status": "PASS",
+          "detail": "In Both Accounts1,000demo@photos.sandbox vs secondary-archive@gmail.comDuplicate Waste16.8"
+        },
+        {
+          "name": "Pro Tools v3.0: Burst & ROI Triage",
+          "status": "PASS",
+          "detail": "Burst Groups55143 discardableBurst Reclaimable924 MBTop-100 Pareto Share2.3%12.1 GBLibrary"
+        },
+        {
+          "name": "Pro Tools v3.0: Automation Playbooks (simulate -> canary)",
+          "status": "PASS",
+          "detail": "Playbook Monthly Storage Rescue (Canary) \u2014 CompleteSteps: 3 \u00b7 Applied: 3 \u00b7 Failed: 0 \u00b7 0.6"
         },
         {
           "name": "Date Restorer + Logs & Settings tabs",
@@ -289,7 +349,7 @@
         {
           "name": "Hosted Privacy Policy (/privacy.html)",
           "status": "PASS",
-          "detail": "HTTP 200 · \"Privacy Policy\""
+          "detail": "HTTP 200 \u00b7 \"Privacy Policy\""
         },
         {
           "name": "Mobile showcase layout zero horizontal overflow",
@@ -299,7 +359,7 @@
         {
           "name": "Mobile Pro Tools: Shared Quota Audit",
           "status": "PASS",
-          "detail": "Invisible Hog Quota52.0 GB3,407 item(s)% of Quota in Shared9.9%Non-Owned2,77342.4 GBIn Sha"
+          "detail": "Invisible Hog Quota53.2 GB3,511 item(s)% of Quota in Shared10.2%Non-Owned2,88643.9 GBIn Sh"
         },
         {
           "name": "Mobile bottom sheet dimensions & Dry-Run preview",
@@ -309,12 +369,12 @@
         {
           "name": "Live dual CSP + Real Browser IndexedDB write (5k)",
           "status": "PASS",
-          "detail": "backend=indexeddb, 294.0ms"
+          "detail": "backend=indexeddb, 39.0ms"
         },
         {
           "name": "Real IndexedDB persistence across reload + local preview",
           "status": "PASS",
-          "detail": "1890 matched in 60.0ms"
+          "detail": "1890 matched in 38.0ms"
         },
         {
           "name": "Live SPA /lockedfolder detection",
@@ -327,7 +387,7 @@
           "detail": "nonce=gptbLiveNonce2026, auto-open + repeat-toggle, 0 CSP violations"
         }
       ],
-      "completedAt": "2026-12-07T20:40:33.566Z"
+      "completedAt": "2026-12-15T17:13:14.081Z"
     }
   }
 }

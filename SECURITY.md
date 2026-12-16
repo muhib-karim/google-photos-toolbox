@@ -18,7 +18,7 @@ Google Photos enforces strict Trusted Types and CSP rules. Google Photos Toolbox
 - **No `eval` / `new Function`**: Filter predicates are compiled via structured TypeScript closures, never dynamic code evaluation.
 - **Isolated `MAIN`-world integration**:
   - **Chromium MV3**: Runs directly in `"world": "MAIN"` via native Manifest V3 content scripts with minimal permissions (`activeTab`, `scripting`, and `host_permissions` scoped strictly to `https://photos.google.com/*`).
-  - **Firefox Desktop & Android**: Uses an isolated `bridge.js` content script that loads `page-bundle.js` via `web_accessible_resources` (`moz-extension://`) without inline `<script>` execution.
+  - **Firefox Desktop & Android (≥ 128)**: Runs directly in `"world": "MAIN"` via Firefox 128+ native Manifest V3 content scripts (`activeTab`, `scripting`, `host_permissions: ["https://photos.google.com/*"]`) with zero `web_accessible_resources` and zero inline `<script>` execution.
 
 ## Destructive-Action Safeguards
 

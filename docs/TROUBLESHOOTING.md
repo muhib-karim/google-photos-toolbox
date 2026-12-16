@@ -63,7 +63,7 @@ Quick fixes for real Google Photos scenarios across Desktop and Mobile browsers.
 
 ## 5. Bookmarklet does nothing on `photos.google.com` (Strict CSP / Trusted Types)
 
-**Why it happens:** Google Photos enforces strict `require-trusted-types-for 'script'` and `Content-Security-Policy` headers. Toolbox never overwrites `trustedTypes.defaultPolicy` — its 332-byte loader registers a dedicated `gptb_l` policy. However, some browsers or enterprise profiles block loading external `<script>` tags from `muhib-karim.github.io`.
+**Why it happens:** Google Photos enforces strict `require-trusted-types-for 'script'` and `Content-Security-Policy` headers. Toolbox never overwrites `trustedTypes.defaultPolicy` — its 432-byte CSP-nonce loader copies the page's active script nonce and caches a dedicated `gptb_l` policy. However, some browsers or enterprise profiles block loading external `<script>` tags from `muhib-karim.github.io`.
 
 **Fixes (check in order):**
 1. **Check the `javascript:` prefix:** Edit your bookmark URL and confirm it still starts with `javascript:` (iOS/Android clipboards and editors often strip it).

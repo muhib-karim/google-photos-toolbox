@@ -9,6 +9,9 @@ import {
   DEFAULT_ENGINE_SETTINGS,
   type ActionExecutionOptions,
   type Album,
+  type AutomationPlaybook,
+  type BurstRoiTriageReport,
+  type BurstTriageOptions,
   type DateRestorePayload,
   type DateRestoreResult,
   type DryRunPreview,
@@ -23,6 +26,9 @@ import {
   type MigrationExportOptions,
   type MigrationExportResult,
   type MigrationPreflightReport,
+  type MultiAccountDiffReport,
+  type PlaybookExecutionResult,
+  type PlaybookSimulationReport,
   type QuotaForecastReport,
   type SharedQuotaAuditReport,
   type SimilarityCluster,
@@ -33,6 +39,7 @@ import {
   type TakeoutReconcileOptions,
   type TakeoutReconciliationReport,
 } from '../src/types';
+import { BUILTIN_PLAYBOOKS } from '../src/engine/playbooks';
 import { ToolboxApp } from '../src/ui/app';
 import { AlbumPicker } from '../src/ui/components/album-picker';
 import { DateRestorerPanel } from '../src/ui/components/date-restorer-panel';
@@ -474,6 +481,103 @@ function createMockCore(overrides: {
       })
     ),
     auditSharedQuota: vi.fn(async () => defaultSharedAudit),
+    exportAccountSnapshot: vi.fn(async () => ({
+      schemaVersion: 'gptb-account-snapshot/1.0' as const,
+      account: 'user@example.com',
+      exportedAt: '2026-12-16T00:00:00.000Z',
+      itemCount: 2,
+      albumCount: 2,
+      items: [bestItem, dupItem],
+    })),
+    diffAgainstAccount: vi.fn(async (): Promise<MultiAccountDiffReport> => ({
+      primaryAccount: 'user@example.com',
+      secondaryAccount: 'second@example.com',
+      primaryCount: 2,
+      secondaryCount: 2,
+      onlyInPrimary: [],
+      onlyInSecondary: [],
+      inBoth: [
+        {
+          primary: bestItem,
+          secondary: dupItem,
+          matchConfidence: 'dedup-key',
+          betterCopy: 'primary',
+          reclaimableDuplicateBytes: 5_000_000,
+          metadataGaps: ['caption'],
+        },
+      ],
+      duplicateWasteBytes: 5_000_000,
+      betterInSecondaryCount: 0,
+      metadataGapCount: 1,
+      elapsedMs: 4,
+    })),
+    analyzeBurstsAndRoi: vi.fn(async (_opts?: BurstTriageOptions): Promise<BurstRoiTriageReport> => ({
+      totalItems: 2,
+      totalConsumingBytes: 258_000_000,
+      burstGroups: [
+        {
+          groupId: 1,
+          startTimestamp: 1_700_000_000_000,
+          endTimestamp: 1_700_000_002_000,
+          spanSec: 2,
+          keeper: bestItem,
+          discardCandidates: [dupItem],
+          all: [bestItem, dupItem],
+          reclaimableBytes: 5_000_000,
+        },
+      ],
+      totalBurstDiscardCount: 1,
+      totalBurstReclaimBytes: 5_000_000,
+      roiBuckets: [
+        {
+          id: 'burst-extras',
+          label: 'Burst Shot Extras',
+          description: 'Extra burst shots',
+          items: [dupItem],
+          itemCount: 1,
+          reclaimableBytes: 5_000_000,
+          bytesPerItem: 5_000_000,
+          suggestedAction: 'toTrash',
+        },
+      ],
+      paretoTop100Bytes: 258_000_000,
+      paretoTop100Percent: 100,
+      elapsedMs: 3,
+    })),
+    getPlaybooks: vi.fn(async () => [...BUILTIN_PLAYBOOKS]),
+    saveCustomPlaybook: vi.fn(async (pb: AutomationPlaybook) => [...BUILTIN_PLAYBOOKS, pb]),
+    simulatePlaybook: vi.fn(async (pb: AutomationPlaybook): Promise<PlaybookSimulationReport> => ({
+      playbookId: pb.id,
+      playbookName: pb.name,
+      steps: pb.steps.map((s) => ({
+        stepId: s.id,
+        label: s.label,
+        actionId: s.actionId,
+        enabled: s.enabled,
+        destructive: false,
+        matchedCount: 2,
+        affectedBytes: 10_000_000,
+        consumingBytes: 10_000_000,
+        filterDescription: 'Mock filter',
+        elapsedMs: 1,
+      })),
+      totalMatchedAcrossSteps: pb.steps.length * 2,
+      uniqueAffectedItems: 2,
+      totalAffectedBytes: 10_000_000,
+      destructiveSteps: 0,
+      elapsedMs: 2,
+    })),
+    executePlaybook: vi.fn(async (pb: AutomationPlaybook, opts?: { canaryOnly?: boolean }): Promise<PlaybookExecutionResult> => ({
+      playbookId: pb.id,
+      playbookName: pb.name,
+      canary: Boolean(opts?.canaryOnly),
+      stopped: false,
+      stepsExecuted: pb.steps.filter((s) => s.enabled).length,
+      totalApplied: opts?.canaryOnly ? pb.steps.filter((s) => s.enabled).length : 6,
+      totalFailed: 0,
+      elapsedMs: 25,
+      outcomes: [],
+    })),
     preview: vi.fn(async (_source: Source, _filter: Filter) => defaultPreview),
     execute: vi.fn(async (opts: ActionExecutionOptions): Promise<JobSummary> => {
       return (
@@ -1040,16 +1144,25 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     expect(dash.element.querySelector('[data-role="forecast-card"]')?.textContent).toContain('Healthy');
   });
 
-  it('switches across all 4 Pro Tools sub-sections and executes Migration, Takeout, Duplicate Merge, and Shared Audit flows', async () => {
+  it('switches across all 7 Pro Tools sub-sections and executes Migration, Takeout, Duplicate Merge, Shared Audit, Multi-Account, Burst Triage, and Playbooks flows', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
     const core = createMockCore();
     const sampleTakeoutJson = JSON.stringify([
       { SourceFile: 'IMG_BEST.jpg', DateTimeOriginal: '2022:07:04 15:30:00' },
     ]);
+    const sampleSecondary = JSON.stringify({
+      schemaVersion: 'gptb-account-snapshot/1.0',
+      account: 'second@example.com',
+      exportedAt: '2026-12-16T00:00:00.000Z',
+      itemCount: 1,
+      albumCount: 0,
+      items: [makeMediaItem(2)],
+    });
 
     app = new ToolboxApp(core as unknown as ToolboxCore, {
-      version: '2.0.0',
+      version: '3.0.0',
       sampleTakeoutProvider: () => sampleTakeoutJson,
+      sampleSecondaryAccountProvider: () => sampleSecondary,
     });
     app.mount();
     app.open();
@@ -1058,11 +1171,11 @@ describe('ToolboxApp Shadow DOM Integration', () => {
     shadow.querySelector<HTMLButtonElement>('[data-tab="pro"]')!.click();
     expect(shadow.querySelector<HTMLElement>('[data-panel="pro"]')!.hidden).toBe(false);
 
-    // Verify 4 sub-navigation pills
+    // Verify 7 sub-navigation pills
     const subPills = Array.from(shadow.querySelectorAll<HTMLButtonElement>('[data-pro-section]')).map((b) =>
       b.getAttribute('data-pro-section')
     );
-    expect(subPills).toEqual(['migration', 'takeout', 'dedup-merge', 'shared-audit']);
+    expect(subPills).toEqual(['migration', 'takeout', 'dedup-merge', 'shared-audit', 'multi-account', 'burst-triage', 'playbooks']);
 
     // 1. Migration Bridge: Pre-Flight + Export Immich + Immich Script + ExifTool + CSV + JSON
     shadow.querySelector<HTMLButtonElement>('[data-pro-action="migration-preflight"]')!.click();
@@ -1205,7 +1318,43 @@ describe('ToolboxApp Shadow DOM Integration', () => {
 
     shadow.querySelector<HTMLButtonElement>('[data-pro-action="shared-audit-csv"]')!.click();
 
-    // Inspect Hogs jumps to Filter & Preview with hogs loaded
+    // 5. Multi-Account Diff: Load Demo -> Compare -> CSV
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="multi-account"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="multi-load-demo"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="multi-diff-run"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="multi-account-summary"]')?.textContent).toContain('In Both Accounts');
+    });
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="multi-export-csv"]')!.click();
+
+    // 6. Burst & ROI Triage: Run -> Export CSV
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="burst-triage"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="burst-run"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="burst-triage-summary"]')?.textContent).toContain('Burst Shot Extras');
+    });
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="burst-export-csv"]')!.click();
+
+    // 7. Automation Playbooks: Simulate -> Canary -> Arm & Confirm
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="playbooks"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="playbook-simulate"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="playbook-sim-summary"]')?.textContent).toContain('Unique Items');
+    });
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="playbook-canary"]')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('[data-role="playbook-result"]')?.textContent).toContain('Canary');
+    });
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="playbook-arm"]')!.click();
+    shadow.querySelector<HTMLButtonElement>('[data-pro-action="playbook-confirm"]')!.click();
+    await vi.waitFor(() => {
+      const txt = shadow.querySelector('[data-role="playbook-result"]')?.textContent ?? '';
+      expect(txt).toContain('Complete');
+      expect(txt).not.toContain('Canary');
+    });
+
+    // Switch back to shared-audit and test Inspect Hogs jump to Filter & Preview
+    shadow.querySelector<HTMLButtonElement>('[data-pro-section="shared-audit"]')!.click();
     shadow.querySelector<HTMLButtonElement>('[data-pro-action="shared-audit-inspect"]')!.click();
     expect(shadow.querySelector<HTMLElement>('[data-panel="filter"]')!.hidden).toBe(false);
     expect(shadow.querySelector('[data-stat="matched-count"]')?.textContent).toBe('2');

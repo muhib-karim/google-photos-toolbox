@@ -1,19 +1,10 @@
 import type {
-  Album,
-  ExifToolSidecarRecord,
-  ImmichMigrationManifest,
-  MediaItem,
-  MigrationAlbumRecord,
-  MigrationAssetRecord,
-  MigrationExportOptions,
-  MigrationExportResult,
-  MigrationPreflightReport,
+  Album, ExifToolSidecarRecord, ImmichMigrationManifest, MediaItem,
+  MigrationAlbumRecord, MigrationAssetRecord, MigrationExportOptions,
+  MigrationExportResult, MigrationPreflightReport,
 } from '../types';
 import { normalizeGeoCoordinates } from './geo';
-
-const MAX_VALID_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-const FORMULA_INJECTION_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r', '\n']);
-const LEADING_WS_AND_ZW_RE = /^[\s\u200B-\u200D\uFEFF]+/;
+import { MAX_VALID_DATE_MS, escapeCsvCell, isValidDateMs, normalizeTimezoneSeconds, pad2, pad4, stripControlChars } from './shared';
 
 export interface ImmichManifestOptions {
   account?: string;
@@ -21,611 +12,235 @@ export interface ImmichManifestOptions {
   exportedAt?: string;
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
+const toValidTs = (ms: number | undefined): number | null => (isValidDateMs(ms, MAX_VALID_DATE_MS) ? Math.trunc(ms) : null);
+const safeIso = (ts: number | null): string | null => { if (ts === null) return null; try { return new Date(ts).toISOString(); } catch { return null; } };
 
-function pad4(n: number): string {
-  return String(n).padStart(4, '0');
-}
-
-/**
- * Strips NUL and ASCII control characters (`\x00-\x08`, `\x0b`, `\x0c`, `\x0e-\x1f`)
- * while preserving `\t`, `\n`, and `\r`. Fast-paths clean strings with zero allocation.
- */
-function stripControlChars(input: string, stripNewlines = false): string {
-  let dirty = false;
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    if (
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      (stripNewlines && (code === 0x0a || code === 0x0d))
-    ) {
-      dirty = true;
-      break;
-    }
-  }
-  if (!dirty) return input;
-
-  let out = '';
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    if (
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      (stripNewlines && (code === 0x0a || code === 0x0d))
-    ) {
-      continue;
-    }
-    out += input[i];
-  }
-  return out;
-}
-
-function toValidTimestampMs(ms: number | undefined): number | null {
-  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
-  if (ms <= 0 || ms > MAX_VALID_DATE_MS) return null;
-  return Math.trunc(ms);
-}
-
-function safeIsoString(tsMs: number | null): string | null {
-  if (tsMs === null) return null;
-  try {
-    return new Date(tsMs).toISOString();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Normalizes Google Photos `timezoneOffset` (which may be milliseconds such as
- * `3_600_000` for +01:00, or seconds such as `3600`) into integer seconds.
- */
-function normalizeTimezoneSeconds(rawOffset: number | undefined): number {
-  if (typeof rawOffset !== 'number' || !Number.isFinite(rawOffset)) return 0;
-  const sec =
-    Math.abs(rawOffset) > 86_400 ? Math.round(rawOffset / 1000) : Math.round(rawOffset);
-  if (Math.abs(sec) > 86_400) return 0;
-  return sec === 0 ? 0 : sec;
-}
-
-function formatExifDateTime(tsMs: number, tzSec: number): string | undefined {
-  const localWallMs = tsMs + tzSec * 1000;
-  if (!Number.isFinite(localWallMs) || localWallMs <= 0 || localWallMs > MAX_VALID_DATE_MS) {
-    return undefined;
-  }
-  const d = new Date(localWallMs);
-  if (Number.isNaN(d.getTime())) return undefined;
-  return (
-    `${pad4(d.getUTCFullYear())}:${pad2(d.getUTCMonth() + 1)}:${pad2(d.getUTCDate())} ` +
-    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`
-  );
+function formatExifDate(tsMs: number, tzSec: number): string | undefined {
+  const wall = tsMs + tzSec * 1000;
+  if (!isValidDateMs(wall, MAX_VALID_DATE_MS)) return undefined;
+  const d = new Date(wall);
+  return Number.isNaN(d.getTime()) ? undefined : `${pad4(d.getUTCFullYear())}:${pad2(d.getUTCMonth() + 1)}:${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
 }
 
 function formatExifOffset(tzSec: number): string {
-  const sign = tzSec < 0 ? '-' : '+';
-  const absSec = Math.abs(Math.trunc(tzSec));
-  const hours = Math.floor(absSec / 3600);
-  const mins = Math.floor((absSec % 3600) / 60);
-  return `${sign}${pad2(hours)}:${pad2(mins)}`;
+  const abs = Math.abs(Math.trunc(tzSec));
+  return `${tzSec < 0 ? '-' : '+'}${pad2(Math.floor(abs / 3600))}:${pad2(Math.floor((abs % 3600) / 60))}`;
 }
 
-function extractValidCoordinates(item: MediaItem): [number, number] | null {
-  return normalizeGeoCoordinates(item.geoLocation?.coordinates);
-}
-
-function resolveFileName(item: MediaItem): string {
-  const raw = typeof item.fileName === 'string' ? stripControlChars(item.fileName, true).trim() : '';
-  if (raw.length > 0) return raw;
-  const fallbackKey = stripControlChars(item.mediaKey || 'unknown', true).trim() || 'unknown';
-  return `${fallbackKey}.bin`;
-}
-
-function fallbackMediaFileName(item: MediaItem): string {
-  const rawKey = stripControlChars(item.mediaKey || 'unknown', true).trim();
-  const safeParts = rawKey
-    .split(/[/\\]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0 && part !== '.' && part !== '..');
-  const safeKey = safeParts.length > 0 ? safeParts[safeParts.length - 1] : 'unknown';
-  return `${safeKey}.bin`;
-}
+const resolveFileName = (item: MediaItem): string =>
+  (typeof item.fileName === 'string' ? stripControlChars(item.fileName, true).trim() : '') ||
+  `${stripControlChars(item.mediaKey || 'unknown', true).trim() || 'unknown'}.bin`;
 
 function sanitizeExifSourceFile(item: MediaItem): string {
-  const raw = resolveFileName(item);
-  // Reduce untrusted filenames to a safe basename (strip path separators and traversal segments)
-  const parts = raw
-    .split(/[/\\]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  const lastPart = parts.length > 0 ? parts[parts.length - 1] : '';
-  const baseName =
-    !lastPart || lastPart === '.' || lastPart === '..'
-      ? fallbackMediaFileName(item)
-      : lastPart;
-  // Prevent ExifTool CLI option injection when filenames start with '-'
-  if (baseName.startsWith('-')) {
-    return `./${baseName}`;
-  }
-  return baseName;
+  const cleanPart = (s: string) => s.split(/[/\\]+/).map((p) => p.trim()).filter((p) => p && p !== '.' && p !== '..');
+  const rawParts = resolveFileName(item).split(/[/\\]+/).map((p) => p.trim()).filter(Boolean);
+  const last = rawParts[rawParts.length - 1] ?? '';
+  const base = !last || last === '.' || last === '..'
+    ? `${cleanPart(stripControlChars(item.mediaKey || 'unknown', true).trim()).pop() || 'unknown'}.bin`
+    : last;
+  return base.startsWith('-') ? `./${base}` : base;
 }
 
-function sanitizeJsCommentLine(raw: string | undefined, fallback = ''): string {
-  const cleaned = stripControlChars(raw ?? '', true)
-    .replace(/[\r\n\u2028\u2029]+/g, ' ')
-    .replace(/\*\//g, '')
-    .trim();
-  return cleaned.length > 0 ? cleaned : fallback;
-}
+const sanitizeJsComment = (raw: string | undefined, fallback = ''): string =>
+  stripControlChars(raw ?? '', true).replace(/[\r\n\u2028\u2029]+/g, ' ').replace(/\*\//g, '').trim() || fallback;
 
-function resolveDescription(item: MediaItem): string {
-  const raw = item.descriptionFull ?? item.descriptionShort ?? '';
-  const cleaned = stripControlChars(raw);
-  return cleaned.trim().length > 0 ? cleaned : '';
-}
+const resolveDesc = (item: MediaItem): string => {
+  const cleaned = stripControlChars(item.descriptionFull ?? item.descriptionShort ?? '');
+  return cleaned.trim() ? cleaned : '';
+};
 
-interface AlbumIndex {
-  albumTitleByKey: Map<string, string>;
-  itemKeyToAlbumKeys: Map<string, Set<string>>;
-}
+interface AlbumIndex { titleByKey: Map<string, string>; itemToAlbums: Map<string, Set<string>>; }
 
-function buildAlbumIndex(
-  albums: readonly Album[],
-  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>
-): AlbumIndex {
-  const albumTitleByKey = new Map<string, string>();
-  for (let i = 0; i < albums.length; i++) {
-    const alb = albums[i];
-    const cleanTitle = stripControlChars(alb.title ?? '', true).trim() || 'Untitled Album';
-    albumTitleByKey.set(alb.mediaKey, cleanTitle);
-  }
-
-  const itemKeyToAlbumKeys = new Map<string, Set<string>>();
-  if (albumMembership) {
-    for (const [albumKey, memberKeys] of albumMembership) {
-      for (const memberKey of memberKeys) {
-        let bucket = itemKeyToAlbumKeys.get(memberKey);
-        if (!bucket) {
-          bucket = new Set<string>();
-          itemKeyToAlbumKeys.set(memberKey, bucket);
-        }
-        bucket.add(albumKey);
+function buildAlbumIndex(albums: readonly Album[], membership?: ReadonlyMap<string, ReadonlySet<string>>): AlbumIndex {
+  const titleByKey = new Map(albums.map((a) => [a.mediaKey, stripControlChars(a.title ?? '', true).trim() || 'Untitled Album']));
+  const itemToAlbums = new Map<string, Set<string>>();
+  if (membership) {
+    for (const [albumKey, members] of membership) {
+      for (const mk of members) {
+        let s = itemToAlbums.get(mk);
+        if (!s) itemToAlbums.set(mk, (s = new Set()));
+        s.add(albumKey);
       }
     }
   }
-
-  return { albumTitleByKey, itemKeyToAlbumKeys };
+  return { titleByKey, itemToAlbums };
 }
 
-function collectItemAlbumKeys(item: MediaItem, albumIndex: AlbumIndex): Set<string> {
+function itemAlbumKeys(item: MediaItem, idx: AlbumIndex): Set<string> {
   const keys = new Set<string>();
-  const byMedia = albumIndex.itemKeyToAlbumKeys.get(item.mediaKey);
-  if (byMedia) {
-    for (const k of byMedia) keys.add(k);
-  }
-  if (item.dedupKey) {
-    const byDedup = albumIndex.itemKeyToAlbumKeys.get(item.dedupKey);
-    if (byDedup) {
-      for (const k of byDedup) keys.add(k);
-    }
-  }
-  if (item.sourceAlbumMediaKey) {
-    keys.add(item.sourceAlbumMediaKey);
-  }
+  for (const k of idx.itemToAlbums.get(item.mediaKey) ?? []) keys.add(k);
+  if (item.dedupKey) for (const k of idx.itemToAlbums.get(item.dedupKey) ?? []) keys.add(k);
+  if (item.sourceAlbumMediaKey?.trim()) keys.add(item.sourceAlbumMediaKey);
   return keys;
 }
 
-function resolveItemAlbumTitlesFromKeys(
-  item: MediaItem,
-  albumKeys: ReadonlySet<string>,
-  albumIndex: AlbumIndex
-): string[] {
+function itemAlbumTitlesFromKeys(item: MediaItem, keys: ReadonlySet<string>, idx: AlbumIndex): string[] {
   const titles = new Set<string>();
-
-  for (const key of albumKeys) {
-    const title = albumIndex.albumTitleByKey.get(key);
-    if (title) {
-      titles.add(title);
-    } else if (key === item.sourceAlbumMediaKey && item.sourceAlbumTitle?.trim()) {
-      titles.add(stripControlChars(item.sourceAlbumTitle, true).trim());
-    } else {
-      titles.add(stripControlChars(key, true).trim() || 'Untitled Album');
-    }
+  for (const k of keys) {
+    const t = idx.titleByKey.get(k);
+    if (t) titles.add(t);
+    else if (k === item.sourceAlbumMediaKey && item.sourceAlbumTitle?.trim()) titles.add(stripControlChars(item.sourceAlbumTitle, true).trim());
+    else titles.add(stripControlChars(k, true).trim() || 'Untitled Album');
   }
-
-  if (albumKeys.size === 0 && item.sourceAlbumTitle?.trim()) {
-    titles.add(stripControlChars(item.sourceAlbumTitle, true).trim());
-  }
-
+  if (keys.size === 0 && item.sourceAlbumTitle?.trim()) titles.add(stripControlChars(item.sourceAlbumTitle, true).trim());
   return Array.from(titles).sort();
 }
 
-function resolveItemAlbumTitles(item: MediaItem, albumIndex: AlbumIndex): string[] {
-  return resolveItemAlbumTitlesFromKeys(item, collectItemAlbumKeys(item, albumIndex), albumIndex);
+function itemAlbumTitles(item: MediaItem, idx: AlbumIndex): string[] {
+  return itemAlbumTitlesFromKeys(item, itemAlbumKeys(item, idx), idx);
 }
 
-function hasItemAlbumLink(item: MediaItem, albumIndex: AlbumIndex): boolean {
-  if (albumIndex.itemKeyToAlbumKeys.has(item.mediaKey)) return true;
-  if (item.dedupKey && albumIndex.itemKeyToAlbumKeys.has(item.dedupKey)) return true;
-  if (item.sourceAlbumMediaKey && item.sourceAlbumMediaKey.trim().length > 0) return true;
-  if (item.sourceAlbumTitle && item.sourceAlbumTitle.trim().length > 0) return true;
-  return false;
-}
+const hasAlbumLink = (item: MediaItem, idx: AlbumIndex): boolean =>
+  idx.itemToAlbums.has(item.mediaKey) ||
+  Boolean(item.dedupKey && idx.itemToAlbums.has(item.dedupKey)) ||
+  Boolean(item.sourceAlbumMediaKey?.trim() || item.sourceAlbumTitle?.trim());
 
-function formatStampForFilename(exportedAt: string): string {
-  const parsed = Date.parse(exportedAt);
-  const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
-  return (
-    `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}-` +
-    `${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}`
-  );
-}
-
-function guardCsvFormula(value: string): string {
-  if (value.length === 0) return value;
-  if (FORMULA_INJECTION_PREFIXES.has(value[0])) {
-    return `'${value}`;
-  }
-  const trimmedStart = value.replace(LEADING_WS_AND_ZW_RE, '');
-  if (trimmedStart.length > 0 && FORMULA_INJECTION_PREFIXES.has(trimmedStart[0])) {
-    return `'${value}`;
-  }
-  return value;
-}
-
-function finalizePreflightReport(
-  totalItems: number,
-  enrichedCount: number,
-  withFileNameCount: number,
-  withDescriptionCount: number,
-  withGpsCount: number,
-  withAlbumLinkCount: number,
-  albumCount: number
+function finalizePreflight(
+  totalItems: number, enrichedCount: number, withFileNameCount: number,
+  withDescriptionCount: number, withGpsCount: number, withAlbumLinkCount: number, albumCount: number
 ): MigrationPreflightReport {
-  const enrichedPercent =
-    totalItems === 0 ? 0 : Math.round((enrichedCount / totalItems) * 1000) / 10;
-
+  const enrichedPercent = totalItems === 0 ? 0 : Math.round((enrichedCount / totalItems) * 1000) / 10;
   const warnings: string[] = [];
   if (totalItems === 0) {
     warnings.push('No media items available to export. Sync your library first.');
   } else {
     if (enrichedPercent < 50) {
-      warnings.push(
-        `Only ${enrichedPercent}% of items (${enrichedCount}/${totalItems}) are enriched. ` +
-          'Run EWgK9e Metadata Enrichment before exporting to include original filenames, file sizes, and full descriptions.'
-      );
+      warnings.push(`Only ${enrichedPercent}% of items (${enrichedCount}/${totalItems}) are enriched. Run EWgK9e Metadata Enrichment before exporting to include original filenames, file sizes, and full descriptions.`);
     }
-    const missingNames = totalItems - withFileNameCount;
-    if (missingNames > 0) {
-      warnings.push(
-        `${missingNames} item${missingNames === 1 ? '' : 's'} lack original filenames and will fall back to "<mediaKey>.bin".`
-      );
-    }
+    const missing = totalItems - withFileNameCount;
+    if (missing > 0) warnings.push(`${missing} item${missing === 1 ? '' : 's'} lack original filenames and will fall back to "<mediaKey>.bin".`);
   }
-
   if (albumCount > 0 && withAlbumLinkCount === 0) {
-    warnings.push(
-      `Found ${albumCount} album${albumCount === 1 ? '' : 's'}, but 0 items have album links. ` +
-        'Include an album membership scan before exporting to preserve album assignments.'
-    );
+    warnings.push(`Found ${albumCount} album${albumCount === 1 ? '' : 's'}, but 0 items have album links. Include an album membership scan before exporting to preserve album assignments.`);
   }
-
-  return {
-    totalItems,
-    enrichedCount,
-    enrichedPercent,
-    withFileNameCount,
-    withDescriptionCount,
-    withGpsCount,
-    withAlbumLinkCount,
-    albumCount,
-    warnings,
-  };
+  return { totalItems, enrichedCount, enrichedPercent, withFileNameCount, withDescriptionCount, withGpsCount, withAlbumLinkCount, albumCount, warnings };
 }
 
-function escapeCsvCell(value: unknown, isUntrustedText = false): string {
-  if (value === undefined || value === null) return '';
-  const raw = String(value);
-  const safe = isUntrustedText ? guardCsvFormula(raw) : raw;
-  if (
-    safe.includes(',') ||
-    safe.includes('"') ||
-    safe.includes('\n') ||
-    safe.includes('\r')
-  ) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
-
-/**
- * Single-pass O(n) preflight readiness report for migration exports.
- */
+/** Single-pass O(n) preflight readiness report for migration exports. */
 export function buildMigrationPreflight(
-  items: readonly MediaItem[],
-  albums: readonly Album[],
-  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>
+  items: readonly MediaItem[], albums: readonly Album[], albumMembership?: ReadonlyMap<string, ReadonlySet<string>>
 ): MigrationPreflightReport {
-  const albumIndex = buildAlbumIndex(albums, albumMembership);
+  const idx = buildAlbumIndex(albums, albumMembership);
+  let enrichedCount = 0, withFileNameCount = 0, withDescriptionCount = 0, withGpsCount = 0, withAlbumLinkCount = 0;
 
-  const totalItems = items.length;
-  let enrichedCount = 0;
-  let withFileNameCount = 0;
-  let withDescriptionCount = 0;
-  let withGpsCount = 0;
-  let withAlbumLinkCount = 0;
-
-  for (let i = 0; i < totalItems; i++) {
-    const item = items[i];
-    const hasFileName = typeof item.fileName === 'string' && item.fileName.trim().length > 0;
-    const isEnriched =
-      (typeof item.enrichedAt === 'number' && item.enrichedAt > 0) ||
-      hasFileName ||
-      item.size != null;
-
-    if (isEnriched) enrichedCount++;
-    if (hasFileName) withFileNameCount++;
-    if (resolveDescription(item).length > 0) withDescriptionCount++;
-    if (extractValidCoordinates(item) !== null) withGpsCount++;
-    if (hasItemAlbumLink(item, albumIndex)) withAlbumLinkCount++;
+  for (const item of items) {
+    const hasName = typeof item.fileName === 'string' && item.fileName.trim().length > 0;
+    if ((typeof item.enrichedAt === 'number' && item.enrichedAt > 0) || hasName || item.size != null) enrichedCount++;
+    if (hasName) withFileNameCount++;
+    if (resolveDesc(item)) withDescriptionCount++;
+    if (normalizeGeoCoordinates(item.geoLocation?.coordinates)) withGpsCount++;
+    if (hasAlbumLink(item, idx)) withAlbumLinkCount++;
   }
 
-  return finalizePreflightReport(
-    totalItems,
-    enrichedCount,
-    withFileNameCount,
-    withDescriptionCount,
-    withGpsCount,
-    withAlbumLinkCount,
-    albums.length
-  );
+  return finalizePreflight(items.length, enrichedCount, withFileNameCount, withDescriptionCount, withGpsCount, withAlbumLinkCount, albums.length);
 }
 
-/**
- * Builds a deterministic Immich migration manifest (`gptb-immich-manifest/1.0`)
- * with safe timestamp handling, deterministic filename fallbacks, and dual-key
- * (`mediaKey` or `dedupKey`) album linkage.
- */
+/** Builds a deterministic Immich migration manifest (gptb-immich-manifest/1.0) in a single O(n) pass. */
 export function buildImmichManifest(
-  items: readonly MediaItem[],
-  albums: readonly Album[],
-  options: ImmichManifestOptions = {}
+  items: readonly MediaItem[], albums: readonly Album[], options: ImmichManifestOptions = {}
 ): ImmichMigrationManifest {
   const exportedAt = options.exportedAt ?? new Date().toISOString();
   const account = stripControlChars(options.account ?? '', true).trim() || 'unknown';
-  // Build album index & preflight stats in a SINGLE O(n) pass (zero duplicate library scan).
-  const albumIndex = buildAlbumIndex(albums, options.albumMembership);
+  const idx = buildAlbumIndex(albums, options.albumMembership);
 
-  const albumMediaKeysMap = new Map<string, string[]>();
-  const albumFilenamesMap = new Map<string, Set<string>>();
-  for (let i = 0; i < albums.length; i++) {
-    albumMediaKeysMap.set(albums[i].mediaKey, []);
-    albumFilenamesMap.set(albums[i].mediaKey, new Set<string>());
-  }
+  const albumKeys = new Map<string, string[]>(albums.map((a) => [a.mediaKey, []]));
+  const albumNames = new Map<string, Set<string>>(albums.map((a) => [a.mediaKey, new Set()]));
+  const num = (v: number | undefined, min: number): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : null);
 
-  let enrichedCount = 0;
-  let withFileNameCount = 0;
-  let withDescriptionCount = 0;
-  let withGpsCount = 0;
-  let withAlbumLinkCount = 0;
-
+  let enrichedCount = 0, withFileNameCount = 0, withDescriptionCount = 0, withGpsCount = 0, withAlbumLinkCount = 0;
   const assets: MigrationAssetRecord[] = new Array(items.length);
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const hasFileName = typeof item.fileName === 'string' && item.fileName.trim().length > 0;
-    const isEnriched =
-      (typeof item.enrichedAt === 'number' && item.enrichedAt > 0) ||
-      hasFileName ||
-      item.size != null;
-    if (isEnriched) enrichedCount++;
-    if (hasFileName) withFileNameCount++;
+    const hasName = typeof item.fileName === 'string' && item.fileName.trim().length > 0;
+    if ((typeof item.enrichedAt === 'number' && item.enrichedAt > 0) || hasName || item.size != null) enrichedCount++;
+    if (hasName) withFileNameCount++;
 
     const fileName = resolveFileName(item);
-    const description = resolveDescription(item);
-    if (description.length > 0) withDescriptionCount++;
+    const description = resolveDesc(item);
+    if (description) withDescriptionCount++;
+    const tsMs = toValidTs(item.timestamp);
+    const creationMs = toValidTs(item.creationTimestamp);
+    const coords = normalizeGeoCoordinates(item.geoLocation?.coordinates);
+    if (coords) withGpsCount++;
 
-    const timestampMs = toValidTimestampMs(item.timestamp);
-    const creationMs = toValidTimestampMs(item.creationTimestamp);
-    const coords = extractValidCoordinates(item);
-    if (coords !== null) withGpsCount++;
-
-    const itemAlbumKeys = collectItemAlbumKeys(item, albumIndex);
-    if (
-      itemAlbumKeys.size > 0 ||
-      (item.sourceAlbumTitle && item.sourceAlbumTitle.trim().length > 0)
-    ) {
-      withAlbumLinkCount++;
+    const itemAlbums = itemAlbumKeys(item, idx);
+    if (itemAlbums.size > 0 || Boolean(item.sourceAlbumTitle?.trim())) withAlbumLinkCount++;
+    for (const ak of itemAlbums) {
+      albumKeys.get(ak)?.push(item.mediaKey);
+      albumNames.get(ak)?.add(fileName);
     }
-    const albumTitles = resolveItemAlbumTitlesFromKeys(item, itemAlbumKeys, albumIndex);
-
-    for (const albumKey of itemAlbumKeys) {
-      const keyList = albumMediaKeysMap.get(albumKey);
-      const nameSet = albumFilenamesMap.get(albumKey);
-      if (keyList && nameSet) {
-        keyList.push(item.mediaKey);
-        nameSet.add(fileName);
-      }
-    }
-
-    const rawLocName = item.geoLocation?.name ? stripControlChars(item.geoLocation.name) : '';
-
+    const loc = item.geoLocation?.name ? stripControlChars(item.geoLocation.name) : '';
     assets[i] = {
-      mediaKey: item.mediaKey,
-      dedupKey: item.dedupKey,
-      fileName,
-      originalTakenAt: safeIsoString(timestampMs),
-      timestampMs,
-      timezoneOffsetSec: normalizeTimezoneSeconds(item.timezoneOffset),
-      creationTime: safeIsoString(creationMs),
-      description,
-      isFavorite: Boolean(item.isFavorite),
-      isArchived: Boolean(item.isArchived),
-      latitude: coords ? coords[0] : null,
-      longitude: coords ? coords[1] : null,
-      locationName: rawLocName.trim().length > 0 ? rawLocName : null,
-      durationMs:
-        typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration >= 0
-          ? item.duration
-          : null,
-      resWidth:
-        typeof item.resWidth === 'number' && Number.isFinite(item.resWidth) && item.resWidth > 0
-          ? item.resWidth
-          : null,
-      resHeight:
-        typeof item.resHeight === 'number' && Number.isFinite(item.resHeight) && item.resHeight > 0
-          ? item.resHeight
-          : null,
-      sizeBytes:
-        typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0
-          ? item.size
-          : null,
-      isOriginalQuality: item.isOriginalQuality ?? null,
-      takesUpSpace: item.takesUpSpace ?? null,
-      albums: albumTitles,
+      mediaKey: item.mediaKey, dedupKey: item.dedupKey, fileName,
+      originalTakenAt: safeIso(tsMs), timestampMs: tsMs,
+      timezoneOffsetSec: normalizeTimezoneSeconds(item.timezoneOffset, false),
+      creationTime: safeIso(creationMs), description,
+      isFavorite: Boolean(item.isFavorite), isArchived: Boolean(item.isArchived),
+      latitude: coords ? coords[0] : null, longitude: coords ? coords[1] : null,
+      locationName: loc.trim() ? loc : null,
+      durationMs: num(item.duration, 0), resWidth: num(item.resWidth, 1), resHeight: num(item.resHeight, 1),
+      sizeBytes: num(item.size, 0), isOriginalQuality: item.isOriginalQuality ?? null, takesUpSpace: item.takesUpSpace ?? null,
+      albums: itemAlbumTitlesFromKeys(item, itemAlbums, idx),
     };
   }
 
-  const stats = finalizePreflightReport(
-    items.length,
-    enrichedCount,
-    withFileNameCount,
-    withDescriptionCount,
-    withGpsCount,
-    withAlbumLinkCount,
-    albums.length
-  );
+  const stats = finalizePreflight(items.length, enrichedCount, withFileNameCount, withDescriptionCount, withGpsCount, withAlbumLinkCount, albums.length);
 
-  const albumRecords: MigrationAlbumRecord[] = albums.map((album) => {
-    const mediaKeys = albumMediaKeysMap.get(album.mediaKey) ?? [];
-    const filenames = Array.from(albumFilenamesMap.get(album.mediaKey) ?? []);
+  const albumRecords: MigrationAlbumRecord[] = albums.map((a) => {
+    const keys = albumKeys.get(a.mediaKey) ?? [];
     return {
-      id: album.mediaKey,
-      albumName: albumIndex.albumTitleByKey.get(album.mediaKey) ?? 'Untitled Album',
-      isShared: Boolean(album.isShared),
-      itemCount: mediaKeys.length > 0 ? mediaKeys.length : (album.itemCount ?? 0),
-      assetMediaKeys: mediaKeys,
-      assetFilenames: filenames,
+      id: a.mediaKey, albumName: idx.titleByKey.get(a.mediaKey) ?? 'Untitled Album',
+      isShared: Boolean(a.isShared), itemCount: keys.length > 0 ? keys.length : (a.itemCount ?? 0),
+      assetMediaKeys: keys, assetFilenames: Array.from(albumNames.get(a.mediaKey) ?? []),
     };
   });
 
-  return {
-    schemaVersion: 'gptb-immich-manifest/1.0',
-    generator: 'Google Photos Toolbox',
-    exportedAt,
-    account,
-    stats,
-    albums: albumRecords,
-    assets,
-  };
+  return { schemaVersion: 'gptb-immich-manifest/1.0', generator: 'Google Photos Toolbox', exportedAt, account, stats, albums: albumRecords, assets };
 }
 
-/**
- * Builds an ExifTool `-json=` sidecar import array suitable for PhotoPrism,
- * DigiKam, Lightroom, or direct `exiftool -json=sidecars.json .` execution.
- *
- * Sanitizes control characters and prevents leading-`-` CLI flag injection on
- * `SourceFile`.
- */
+/** Builds an ExifTool -json= sidecar array for PhotoPrism / DigiKam / Lightroom. */
 export function buildPhotoPrismExifToolSidecars(
-  items: readonly MediaItem[],
-  albums: readonly Album[],
-  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>
+  items: readonly MediaItem[], albums: readonly Album[], albumMembership?: ReadonlyMap<string, ReadonlySet<string>>
 ): ExifToolSidecarRecord[] {
-  const albumIndex = buildAlbumIndex(albums, albumMembership);
-  const records: ExifToolSidecarRecord[] = new Array(items.length);
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const record: ExifToolSidecarRecord = {
-      SourceFile: sanitizeExifSourceFile(item),
-    };
-
-    const tzSec = normalizeTimezoneSeconds(item.timezoneOffset);
-    const tsMs = toValidTimestampMs(item.timestamp);
+  const idx = buildAlbumIndex(albums, albumMembership);
+  return items.map((item) => {
+    const rec: ExifToolSidecarRecord = { SourceFile: sanitizeExifSourceFile(item) };
+    const tzSec = normalizeTimezoneSeconds(item.timezoneOffset, false);
+    const tsMs = toValidTs(item.timestamp);
     if (tsMs !== null) {
-      const dto = formatExifDateTime(tsMs, tzSec);
-      if (dto) {
-        record.DateTimeOriginal = dto;
-        record.OffsetTimeOriginal = formatExifOffset(tzSec);
-      }
+      const dto = formatExifDate(tsMs, tzSec);
+      if (dto) { rec.DateTimeOriginal = dto; rec.OffsetTimeOriginal = formatExifOffset(tzSec); }
     }
-
-    const creationMs = toValidTimestampMs(item.creationTimestamp);
-    if (creationMs !== null) {
-      const cd = formatExifDateTime(creationMs, tzSec);
-      if (cd) {
-        record.CreateDate = cd;
-      }
+    const cMs = toValidTs(item.creationTimestamp);
+    const cd = cMs !== null ? formatExifDate(cMs, tzSec) : undefined;
+    if (cd) rec.CreateDate = cd;
+    const desc = resolveDesc(item);
+    if (desc) { rec.Description = desc; rec.ImageDescription = desc; rec['XMP-dc:Description'] = desc; }
+    const coords = normalizeGeoCoordinates(item.geoLocation?.coordinates);
+    if (coords) {
+      rec.GPSLatitude = Math.abs(coords[0]); rec.GPSLatitudeRef = coords[0] < 0 ? 'S' : 'N';
+      rec.GPSLongitude = Math.abs(coords[1]); rec.GPSLongitudeRef = coords[1] < 0 ? 'W' : 'E';
     }
-
-    const description = resolveDescription(item);
-    if (description.length > 0) {
-      record.Description = description;
-      record.ImageDescription = description;
-      record['XMP-dc:Description'] = description;
-    }
-
-    const coords = extractValidCoordinates(item);
-    if (coords !== null) {
-      const [lat, lng] = coords;
-      record.GPSLatitude = Math.abs(lat);
-      record.GPSLatitudeRef = lat < 0 ? 'S' : 'N';
-      record.GPSLongitude = Math.abs(lng);
-      record.GPSLongitudeRef = lng < 0 ? 'W' : 'E';
-    }
-
-    const keywords = resolveItemAlbumTitles(item, albumIndex);
-    if (keywords.length > 0) {
-      record.Keywords = keywords;
-    }
-
-    if (item.isFavorite === true) {
-      record.Rating = 5;
-    }
-
-    if (item.isArchived === true) {
-      record['XMP:Label'] = 'Archived';
-    }
-
-    records[i] = record;
-  }
-
-  return records;
+    const keywords = itemAlbumTitles(item, idx);
+    if (keywords.length > 0) rec.Keywords = keywords;
+    if (item.isFavorite === true) rec.Rating = 5;
+    if (item.isArchived === true) rec['XMP:Label'] = 'Archived';
+    return rec;
+  });
 }
 
-/**
- * Generates a self-contained, zero-dependency Node 22+ `.mjs` companion script
- * (`immich-sync-albums.mjs`) that reads `IMMICH_URL` and `IMMICH_API_KEY` from
- * environment variables, resolves uploaded assets via `/api/search/metadata`,
- * and creates/populates albums via `/api/albums` with `--dry-run` support.
- */
+/** Generates a zero-dep Node 22+ companion script to sync albums into Immich. */
 export function buildImmichAlbumSyncScript(manifest: ImmichMigrationManifest): string {
-  const albumMap = manifest.albums.map((album) => ({
-    id: album.id,
-    albumName: album.albumName,
-    assetFilenames: album.assetFilenames,
-  }));
-
-  const safeSchema = sanitizeJsCommentLine(manifest.schemaVersion, 'gptb-immich-manifest/1.0');
-  const safeAccount = sanitizeJsCommentLine(manifest.account, 'unknown');
-  const safeExportedAt = sanitizeJsCommentLine(manifest.exportedAt, '');
-  const embeddedAlbumsJson = JSON.stringify(albumMap, null, 2)
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-
+  const albumMap = manifest.albums.map(({ id, albumName, assetFilenames }) => ({ id, albumName, assetFilenames }));
+  const json = JSON.stringify(albumMap, null, 2).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return `#!/usr/bin/env node
-// Google Photos Toolbox — Immich Album Sync Companion Script (Node 22+)
-//
-// Schema: ${safeSchema}
-// Account: ${safeAccount}
-// Exported: ${safeExportedAt}
-//
+// Google Photos Toolbox — Immich Album Sync Companion Script
+// Schema:   ${sanitizeJsComment(manifest.schemaVersion, 'gptb-immich-manifest/1.0')}
+// Account:  ${sanitizeJsComment(manifest.account, 'unknown')}
+// Exported: ${sanitizeJsComment(manifest.exportedAt)}
+// Requires: Node.js 22+ (zero external dependencies)
+// Security: Reads IMMICH_URL and IMMICH_API_KEY exclusively from env vars.
 // Usage:
 //   IMMICH_URL="https://immich.example.com" IMMICH_API_KEY="your-key" node immich-sync-albums.mjs --dry-run
 //   IMMICH_URL="https://immich.example.com" IMMICH_API_KEY="your-key" node immich-sync-albums.mjs
@@ -633,271 +248,112 @@ export function buildImmichAlbumSyncScript(manifest: ImmichMigrationManifest): s
 const DRY_RUN = process.argv.includes('--dry-run');
 const RAW_URL = (process.env.IMMICH_URL ?? '').trim();
 const API_KEY = (process.env.IMMICH_API_KEY ?? '').trim();
-
-const ALBUMS = ${embeddedAlbumsJson};
+const ALBUMS = ${json};
 
 if (!RAW_URL || !API_KEY) {
   console.error('Error: IMMICH_URL and IMMICH_API_KEY environment variables are required.');
-  console.error('Example: IMMICH_URL="https://photos.local" IMMICH_API_KEY="secret" node immich-sync-albums.mjs --dry-run');
   process.exit(1);
 }
-
 const BASE_URL = RAW_URL.replace(/\\/+$/, '');
 
 async function immichFetch(path, options = {}) {
   const res = await fetch(\`\${BASE_URL}\${path}\`, {
     ...options,
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'x-api-key': API_KEY,
-      ...(options.headers ?? {}),
-    },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-api-key': API_KEY, ...(options.headers ?? {}) },
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(\`Immich API \${options.method ?? 'GET'} \${path} failed (\${res.status}): \${body.slice(0, 300)}\`);
-  }
-  if (res.status === 204) return null;
-  return res.json();
+  if (!res.ok) throw new Error(\`Immich API \${options.method ?? 'GET'} \${path} failed (\${res.status}): \${(await res.text().catch(() => '')).slice(0, 300)}\`);
+  return res.status === 204 ? null : res.json();
 }
 
 async function findAssetIdsByFilename(originalFileName) {
-  const data = await immichFetch('/api/search/metadata', {
-    method: 'POST',
-    body: JSON.stringify({ originalFileName }),
-  });
-  const items = Array.isArray(data?.assets?.items)
-    ? data.assets.items
-    : Array.isArray(data)
-      ? data
-      : [];
-  return items
-    .filter((asset) => asset && typeof asset.id === 'string' && asset.originalFileName === originalFileName)
-    .map((asset) => asset.id);
+  const data = await immichFetch('/api/search/metadata', { method: 'POST', body: JSON.stringify({ originalFileName }) });
+  const items = Array.isArray(data?.assets?.items) ? data.assets.items : Array.isArray(data) ? data : [];
+  return items.filter((a) => a && typeof a.id === 'string' && a.originalFileName === originalFileName).map((a) => a.id);
 }
 
 async function main() {
   console.log(\`[immich-sync] Starting album sync for \${ALBUMS.length} album(s) (dryRun=\${DRY_RUN})...\`);
-
-  const existingAlbums = await immichFetch('/api/albums', { method: 'GET' });
-  const existingByName = new Map();
-  if (Array.isArray(existingAlbums)) {
-    for (const alb of existingAlbums) {
-      if (alb && typeof alb.albumName === 'string' && typeof alb.id === 'string') {
-        existingByName.set(alb.albumName, alb.id);
-      }
-    }
-  }
-
-  const filenameCache = new Map();
-  let createdCount = 0;
-  let updatedCount = 0;
-  let linkedAssets = 0;
-  let missingFiles = 0;
+  const existing = await immichFetch('/api/albums', { method: 'GET' });
+  const byName = new Map((Array.isArray(existing) ? existing : []).filter((a) => a?.albumName && a?.id).map((a) => [a.albumName, a.id]));
+  const cache = new Map();
+  let created = 0, updated = 0, linked = 0, missing = 0;
 
   for (const album of ALBUMS) {
-    const resolvedIds = new Set();
+    const idsSet = new Set();
     for (const fileName of album.assetFilenames) {
-      let ids = filenameCache.get(fileName);
-      if (!ids) {
-        ids = await findAssetIdsByFilename(fileName);
-        filenameCache.set(fileName, ids);
-      }
-      if (ids.length === 0) {
-        missingFiles++;
-      } else {
-        for (const id of ids) resolvedIds.add(id);
-      }
+      let ids = cache.get(fileName);
+      if (!ids) { ids = await findAssetIdsByFilename(fileName); cache.set(fileName, ids); }
+      if (ids.length === 0) missing++; else for (const id of ids) idsSet.add(id);
     }
-
-    const assetIds = Array.from(resolvedIds);
-    const existingId = existingByName.get(album.albumName);
-
+    const assetIds = Array.from(idsSet);
+    const existingId = byName.get(album.albumName);
     if (DRY_RUN) {
-      const action = existingId ? \`UPDATE existing album (\${existingId})\` : 'CREATE album';
-      console.log(\`[dry-run] \${action} "\${album.albumName}" with \${assetIds.length}/\${album.assetFilenames.length} matched asset(s)\`);
+      console.log(\`[dry-run] \${existingId ? \`UPDATE existing album (\${existingId})\` : 'CREATE album'} "\${album.albumName}" with \${assetIds.length}/\${album.assetFilenames.length} matched asset(s)\`);
       continue;
     }
-
     if (existingId) {
-      if (assetIds.length > 0) {
-        await immichFetch(\`/api/albums/\${encodeURIComponent(existingId)}/assets\`, {
-          method: 'PUT',
-          body: JSON.stringify({ ids: assetIds }),
-        });
-      }
-      updatedCount++;
-      linkedAssets += assetIds.length;
-      console.log(\`[immich-sync] Updated "\${album.albumName}": linked \${assetIds.length} asset(s).\`);
+      if (assetIds.length > 0) await immichFetch(\`/api/albums/\${encodeURIComponent(existingId)}/assets\`, { method: 'PUT', body: JSON.stringify({ ids: assetIds }) });
+      updated++; linked += assetIds.length;
     } else {
-      const created = await immichFetch('/api/albums', {
-        method: 'POST',
-        body: JSON.stringify({
-          albumName: album.albumName,
-          assetIds,
-        }),
-      });
-      if (created && typeof created.id === 'string') {
-        existingByName.set(album.albumName, created.id);
-      }
-      createdCount++;
-      linkedAssets += assetIds.length;
-      console.log(\`[immich-sync] Created "\${album.albumName}": linked \${assetIds.length} asset(s).\`);
+      const res = await immichFetch('/api/albums', { method: 'POST', body: JSON.stringify({ albumName: album.albumName, assetIds }) });
+      if (res?.id) byName.set(album.albumName, res.id);
+      created++; linked += assetIds.length;
     }
   }
-
-  console.log(
-    \`[immich-sync] Done. created=\${createdCount}, updated=\${updatedCount}, linkedAssets=\${linkedAssets}, missingFiles=\${missingFiles}, dryRun=\${DRY_RUN}\`
-  );
+  console.log(\`[immich-sync] Done. created=\${created}, updated=\${updated}, linkedAssets=\${linked}, missingFiles=\${missing}, dryRun=\${DRY_RUN}\`);
 }
 
-main().catch((err) => {
-  console.error('[immich-sync] Fatal error:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+main().catch((err) => { console.error('[immich-sync] Fatal error:', err instanceof Error ? err.message : String(err)); process.exit(1); });
 `;
 }
 
 const PORTABLE_CSV_HEADERS = [
-  'mediaKey',
-  'dedupKey',
-  'fileName',
-  'originalTakenAt',
-  'timestampMs',
-  'timezoneOffsetSec',
-  'creationTime',
-  'description',
-  'isFavorite',
-  'isArchived',
-  'latitude',
-  'longitude',
-  'locationName',
-  'durationMs',
-  'resWidth',
-  'resHeight',
-  'sizeBytes',
-  'isOriginalQuality',
-  'takesUpSpace',
-  'albums',
+  'mediaKey', 'dedupKey', 'fileName', 'originalTakenAt', 'timestampMs', 'timezoneOffsetSec',
+  'creationTime', 'description', 'isFavorite', 'isArchived', 'latitude', 'longitude',
+  'locationName', 'durationMs', 'resWidth', 'resHeight', 'sizeBytes', 'isOriginalQuality', 'takesUpSpace', 'albums',
 ] as const;
 
 function buildPortableCsv(assets: readonly MigrationAssetRecord[]): string {
-  const lines: string[] = [PORTABLE_CSV_HEADERS.join(',')];
-
-  for (let i = 0; i < assets.length; i++) {
-    const a = assets[i];
-    const row = [
-      escapeCsvCell(a.mediaKey, true),
-      escapeCsvCell(a.dedupKey, true),
-      escapeCsvCell(a.fileName, true),
-      escapeCsvCell(a.originalTakenAt ?? '', false),
-      escapeCsvCell(a.timestampMs ?? '', false),
-      escapeCsvCell(a.timezoneOffsetSec, false),
-      escapeCsvCell(a.creationTime ?? '', false),
-      escapeCsvCell(a.description, true),
-      escapeCsvCell(a.isFavorite, false),
-      escapeCsvCell(a.isArchived, false),
-      escapeCsvCell(a.latitude ?? '', false),
-      escapeCsvCell(a.longitude ?? '', false),
-      escapeCsvCell(a.locationName ?? '', true),
-      escapeCsvCell(a.durationMs ?? '', false),
-      escapeCsvCell(a.resWidth ?? '', false),
-      escapeCsvCell(a.resHeight ?? '', false),
-      escapeCsvCell(a.sizeBytes ?? '', false),
-      escapeCsvCell(a.isOriginalQuality ?? '', false),
-      escapeCsvCell(a.takesUpSpace ?? '', false),
-      escapeCsvCell(a.albums.join('; '), true),
-    ];
-    lines.push(row.join(','));
+  const lines = [PORTABLE_CSV_HEADERS.join(',')];
+  for (const a of assets) {
+    lines.push([
+      escapeCsvCell(a.mediaKey, true), escapeCsvCell(a.dedupKey, true), escapeCsvCell(a.fileName, true),
+      escapeCsvCell(a.originalTakenAt ?? ''), escapeCsvCell(a.timestampMs ?? ''), escapeCsvCell(a.timezoneOffsetSec),
+      escapeCsvCell(a.creationTime ?? ''), escapeCsvCell(a.description, true), escapeCsvCell(a.isFavorite),
+      escapeCsvCell(a.isArchived), escapeCsvCell(a.latitude ?? ''), escapeCsvCell(a.longitude ?? ''),
+      escapeCsvCell(a.locationName ?? '', true), escapeCsvCell(a.durationMs ?? ''), escapeCsvCell(a.resWidth ?? ''),
+      escapeCsvCell(a.resHeight ?? ''), escapeCsvCell(a.sizeBytes ?? ''), escapeCsvCell(a.isOriginalQuality ?? ''),
+      escapeCsvCell(a.takesUpSpace ?? ''), escapeCsvCell(a.albums.join('; '), true),
+    ].join(','));
   }
-
   return lines.join('\r\n');
 }
 
-/**
- * Exports a migration bundle in any of the 4 supported formats:
- * `'immich'`, `'photoprism-exiftool'`, `'portable-json'`, or `'portable-csv'`.
- */
 export function exportMigrationBundle(
-  items: readonly MediaItem[],
-  albums: readonly Album[],
-  options: MigrationExportOptions
+  items: readonly MediaItem[], albums: readonly Album[], options: MigrationExportOptions
 ): MigrationExportResult {
   const exportedAt = options.exportedAt ?? new Date().toISOString();
-  const stamp = formatStampForFilename(exportedAt);
-  const manifestOptions: ImmichManifestOptions = {
-    account: options.account,
-    albumMembership: options.albumMembership,
-    exportedAt,
-  };
+  const parsed = Date.parse(exportedAt);
+  const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
+  const stamp = `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}-${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}`;
+  const mOpts: ImmichManifestOptions = { account: options.account, albumMembership: options.albumMembership, exportedAt };
 
-  switch (options.format) {
-    case 'immich': {
-      const manifest = buildImmichManifest(items, albums, manifestOptions);
-      return {
-        format: 'immich',
-        fileName: `google-photos-immich-manifest-${stamp}.json`,
-        mimeType: 'application/json;charset=utf-8',
-        content: JSON.stringify(manifest, null, 2),
-        assetCount: manifest.assets.length,
-        albumCount: manifest.albums.length,
-        preflight: manifest.stats,
-      };
-    }
-
-    case 'photoprism-exiftool': {
-      const preflight = buildMigrationPreflight(items, albums, options.albumMembership);
-      const sidecars = buildPhotoPrismExifToolSidecars(items, albums, options.albumMembership);
-      return {
-        format: 'photoprism-exiftool',
-        fileName: `google-photos-exiftool-sidecars-${stamp}.json`,
-        mimeType: 'application/json;charset=utf-8',
-        content: JSON.stringify(sidecars, null, 2),
-        assetCount: sidecars.length,
-        albumCount: albums.length,
-        preflight,
-      };
-    }
-
-    case 'portable-json': {
-      const manifest = buildImmichManifest(items, albums, manifestOptions);
-      const portable = {
-        schemaVersion: 'gptb-portable-json/1.0',
-        generator: manifest.generator,
-        exportedAt: manifest.exportedAt,
-        account: manifest.account,
-        stats: manifest.stats,
-        albums: manifest.albums,
-        assets: manifest.assets,
-      };
-      return {
-        format: 'portable-json',
-        fileName: `google-photos-portable-${stamp}.json`,
-        mimeType: 'application/json;charset=utf-8',
-        content: JSON.stringify(portable, null, 2),
-        assetCount: manifest.assets.length,
-        albumCount: manifest.albums.length,
-        preflight: manifest.stats,
-      };
-    }
-
-    case 'portable-csv': {
-      const manifest = buildImmichManifest(items, albums, manifestOptions);
-      return {
-        format: 'portable-csv',
-        fileName: `google-photos-portable-${stamp}.csv`,
-        mimeType: 'text/csv;charset=utf-8',
-        content: buildPortableCsv(manifest.assets),
-        assetCount: manifest.assets.length,
-        albumCount: manifest.albums.length,
-        preflight: manifest.stats,
-      };
-    }
-
-    default: {
-      const exhaustive: never = options.format;
-      throw new Error(`Unsupported migration export format: ${String(exhaustive)}`);
-    }
+  if (options.format === 'photoprism-exiftool') {
+    const preflight = buildMigrationPreflight(items, albums, options.albumMembership);
+    const sidecars = buildPhotoPrismExifToolSidecars(items, albums, options.albumMembership);
+    return { format: options.format, fileName: `google-photos-exiftool-sidecars-${stamp}.json`, mimeType: 'application/json;charset=utf-8', content: JSON.stringify(sidecars, null, 2), assetCount: sidecars.length, albumCount: albums.length, preflight };
   }
+
+  const manifest = buildImmichManifest(items, albums, mOpts);
+  if (options.format === 'immich') {
+    return { format: 'immich', fileName: `google-photos-immich-manifest-${stamp}.json`, mimeType: 'application/json;charset=utf-8', content: JSON.stringify(manifest, null, 2), assetCount: manifest.assets.length, albumCount: manifest.albums.length, preflight: manifest.stats };
+  }
+  if (options.format === 'portable-json') {
+    return { format: 'portable-json', fileName: `google-photos-portable-${stamp}.json`, mimeType: 'application/json;charset=utf-8', content: JSON.stringify({ ...manifest, schemaVersion: 'gptb-portable-json/1.0' }, null, 2), assetCount: manifest.assets.length, albumCount: manifest.albums.length, preflight: manifest.stats };
+  }
+  if (options.format === 'portable-csv') {
+    return { format: 'portable-csv', fileName: `google-photos-portable-${stamp}.csv`, mimeType: 'text/csv;charset=utf-8', content: buildPortableCsv(manifest.assets), assetCount: manifest.assets.length, albumCount: manifest.albums.length, preflight: manifest.stats };
+  }
+  const exhaustive: never = options.format;
+  throw new Error(`Unsupported migration export format: ${String(exhaustive)}`);
 }

@@ -78,7 +78,7 @@ Google Photos Toolbox has a single purpose: to provide local library indexing, f
 Used strictly when the user clicks the extension's toolbar icon to open the popup (popup.html / popup.js). It checks whether the currently active tab is on https://photos.google.com/* so the popup can display the connection status and either toggle the Toolbox drawer on the active Google Photos tab or offer a button to open https://photos.google.com/.
 ```
 
-### `scripting` *(Chromium MV3 only)*
+### `scripting` *(Chromium MV3 & Firefox ≥ 128)*
 
 ```text
 Used solely when the user clicks "Toggle Toolbox Drawer" in the extension popup while viewing https://photos.google.com/*. popup.js calls chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func }) with a fixed local arrow function that dispatches a window CustomEvent ('gptb:toggle') to the already-bundled MAIN-world content script. It never evaluates dynamic strings or loads remote code.

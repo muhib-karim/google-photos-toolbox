@@ -1,0 +1,27 @@
+{
+  "generatedAt": "2026-12-15T17:12:09.277Z",
+  "environment": {
+    "node": "v22.23.5",
+    "arch": "x64",
+    "cpuCount": 2
+  },
+  "itemCount": 500000,
+  "metrics": {
+    "colBuildMs": 272.17,
+    "colQueryMs": 43.6,
+    "singlePassMs": 37.61,
+    "colMatchedCount": 65160,
+    "fastStorageMs": 30.56,
+    "mih100kMs": 82.69,
+    "mih100kClusters": 4000,
+    "idbWrite100kMs": 471,
+    "idbRead100kMs": 479,
+    "forecast500kMs": 1274.76,
+    "audit500kMs": 552.99,
+    "burst500kMs": 98.93,
+    "burstGroups": 450,
+    "diff250kMs": 1071.52,
+    "playbooks500kMs": 1819.31,
+    "log100kMs": 25.96
+  }
+}

@@ -2,7 +2,7 @@ import type { MediaItem } from '../types';
 
 const DAYS_PER_MONTH = 30.4375;
 const MAX_VALID_DATE_MS = 8.64e15;
-const UTF8_ENCODER = new TextEncoder();
+let utf8Encoder: TextEncoder | null = null;
 
 /**
  * Contract matching the `wasm-pack` exports of `rust/gptb-wasm`.
@@ -98,57 +98,18 @@ export function getAccelBackendName(): 'rust-wasm' | 'pure-ts' {
  * using a fast ASCII direct-write loop and zero-copy `TextEncoder.encodeInto` for non-ASCII.
  */
 export function packUtf8Strings(strings: readonly string[]): PackedUtf8Buffer {
-  const n = strings.length;
-  const offs = new Uint32Array(n + 1);
-  if (n === 0) {
-    return { bytes: new Uint8Array(0), offs };
-  }
-
-  let totalChars = 0;
-  for (let i = 0; i < n; i++) {
-    totalChars += strings[i].length;
-  }
-
-  let buf = new Uint8Array(Math.max(64, totalChars + 32));
+  const n = strings.length, offs = new Uint32Array(n + 1);
+  if (n === 0) return { bytes: new Uint8Array(0), offs };
+  const enc = utf8Encoder ?? (utf8Encoder = new TextEncoder());
+  let maxBytes = 0;
+  for (let i = 0; i < n; i++) maxBytes += strings[i].length * 3;
+  const buf = new Uint8Array(maxBytes);
   let pos = 0;
-
-  const ensureCapacity = (needed: number): void => {
-    if (pos + needed <= buf.length) return;
-    let nextLen = buf.length * 2;
-    while (nextLen < pos + needed) {
-      nextLen *= 2;
-    }
-    const grown = new Uint8Array(nextLen);
-    grown.set(buf.subarray(0, pos), 0);
-    buf = grown;
-  };
-
   for (let i = 0; i < n; i++) {
     offs[i] = pos;
-    const s = strings[i];
-    const len = s.length;
-    if (len === 0) continue;
-
-    ensureCapacity(len * 3);
-    let asciiOk = true;
-    const startPos = pos;
-    for (let j = 0; j < len; j++) {
-      const code = s.charCodeAt(j);
-      if (code >= 0x80) {
-        asciiOk = false;
-        pos = startPos + j;
-        const encoded = UTF8_ENCODER.encodeInto(s.slice(j), buf.subarray(pos));
-        pos += encoded.written;
-        break;
-      }
-      buf[pos++] = code;
-    }
-    if (asciiOk) {
-      // pos already advanced by len
-    }
+    pos += enc.encodeInto(strings[i], buf.subarray(pos)).written;
   }
   offs[n] = pos;
-
   return { bytes: buf.subarray(0, pos), offs };
 }
 
@@ -157,15 +118,10 @@ export function packUtf8Strings(strings: readonly string[]): PackedUtf8Buffer {
  */
 export function unpackPackedClusters(flat: Int32Array): number[][] {
   const groups: number[][] = [];
-  let pos = 0;
-  while (pos < flat.length) {
+  for (let pos = 0; pos < flat.length; ) {
     const sz = flat[pos++];
     if (sz < 2 || pos + sz > flat.length) break;
-    const group = new Array<number>(sz);
-    for (let k = 0; k < sz; k++) {
-      group[k] = flat[pos + k];
-    }
-    groups.push(group);
+    groups.push(Array.from(flat.subarray(pos, pos + sz)));
     pos += sz;
   }
   return groups;
@@ -198,38 +154,21 @@ export function clusterExactDuplicateIndicesWasm(items: readonly MediaItem[]): I
   const n = items.length;
   if (n < 2) return new Int32Array(0);
 
-  const dedups = new Array<string>(n);
-  const names = new Array<string>(n);
-  const sizes = new Float64Array(n);
-  const widths = new Int32Array(n);
-  const heights = new Int32Array(n);
+  const dedups = new Array<string>(n), names = new Array<string>(n);
+  const sizes = new Float64Array(n), widths = new Int32Array(n), heights = new Int32Array(n);
+  const fin = (v: number | undefined, fb: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
 
   for (let i = 0; i < n; i++) {
-    const item = items[i];
-    dedups[i] = typeof item.dedupKey === 'string' ? item.dedupKey : '';
-    names[i] = typeof item.fileName === 'string' ? item.fileName : '';
-    sizes[i] = typeof item.size === 'number' && Number.isFinite(item.size) ? item.size : 0;
-    widths[i] =
-      typeof item.resWidth === 'number' && Number.isFinite(item.resWidth)
-        ? item.resWidth | 0
-        : -1;
-    heights[i] =
-      typeof item.resHeight === 'number' && Number.isFinite(item.resHeight)
-        ? item.resHeight | 0
-        : -1;
+    const it = items[i];
+    dedups[i] = typeof it.dedupKey === 'string' ? it.dedupKey : '';
+    names[i] = typeof it.fileName === 'string' ? it.fileName : '';
+    sizes[i] = fin(it.size, 0);
+    widths[i] = fin(it.resWidth, -1) | 0;
+    heights[i] = fin(it.resHeight, -1) | 0;
   }
 
-  const packedDedup = packUtf8Strings(dedups);
-  const packedNames = packUtf8Strings(names);
-  return activeBackend.cluster_exact_duplicates_flat(
-    packedDedup.bytes,
-    packedDedup.offs,
-    packedNames.bytes,
-    packedNames.offs,
-    sizes,
-    widths,
-    heights
-  );
+  const pd = packUtf8Strings(dedups), pn = packUtf8Strings(names);
+  return activeBackend.cluster_exact_duplicates_flat(pd.bytes, pd.offs, pn.bytes, pn.offs, sizes, widths, heights);
 }
 
 const FNV_OFFSET_64 = 0xcbf29ce484222325n;
@@ -475,6 +414,29 @@ function findMonthBucketPureTs(monthBoundsMs: Float64Array, m: number, ts: numbe
 }
 
 /**
+ * Runs only the Rust/WASM flat quota kernel when loaded, returning `null` in pure-TS mode
+ * so browser bundles can tree-shake `computeQuotaBurnFlat`'s pure-TS fallback.
+ */
+export function computeQuotaBurnFlatWasm(
+  timestampsMs: Float64Array,
+  consumingBytes: Float64Array,
+  flags: Uint8Array,
+  monthBoundsMs: Float64Array,
+  totalAvailable: number,
+  totalUsedOverride: number
+): Float64Array | null {
+  if (!activeBackend) return null;
+  return activeBackend.forecast_quota_burn_flat(
+    timestampsMs,
+    consumingBytes,
+    flags,
+    monthBoundsMs,
+    totalAvailable,
+    totalUsedOverride
+  );
+}
+
+/**
  * Computes monthly UTC burn-rate buckets, 6-month trend, runway days, and health
  * counters from flat columnar arrays — executing in Rust/WASM when loaded or 100%
  * bit-for-bit identical pure TS fallback otherwise.
@@ -487,16 +449,15 @@ export function computeQuotaBurnFlat(
   totalAvailable: number,
   totalUsedOverride: number
 ): Float64Array {
-  if (activeBackend) {
-    return activeBackend.forecast_quota_burn_flat(
-      timestampsMs,
-      consumingBytes,
-      flags,
-      monthBoundsMs,
-      totalAvailable,
-      totalUsedOverride
-    );
-  }
+  const wasm = computeQuotaBurnFlatWasm(
+    timestampsMs,
+    consumingBytes,
+    flags,
+    monthBoundsMs,
+    totalAvailable,
+    totalUsedOverride
+  );
+  if (wasm) return wasm;
 
   const n = timestampsMs.length;
   const m = Math.max(0, monthBoundsMs.length - 1);

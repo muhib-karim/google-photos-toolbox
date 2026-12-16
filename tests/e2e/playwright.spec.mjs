@@ -162,6 +162,11 @@ async function runShowcaseDesktop(browser, baseUrl) {
   assert(logSpeedup?.includes('faster'), `Unexpected log speedup: ${logSpeedup}`);
   pass('Live in-browser 50k benchmark', `${filterSpeedup} | ${mihDetail} | ${logSpeedup}`);
 
+  // Verify real Web Worker offload in browser (no CSP block on showcase)
+  const workerRes = await page.evaluate(() => window.GPTB_DEMO.testWorkerPool());
+  assert(workerRes.usedWorker === true && workerRes.len === 256, `Web Worker offload failed: ${JSON.stringify(workerRes)}`);
+  pass('Real Web Worker Transferable 64-bit MIH offload', `mode=${workerRes.stats.mode}, offloaded=${workerRes.stats.jobsOffloaded}`);
+
   // Switch all 5 Install Matrix tabs
   const tabs = ['chromium-desktop', 'firefox', 'android-chromium', 'safari', 'bookmarklet'];
   for (const t of tabs) {
@@ -298,7 +303,9 @@ async function runShowcaseDesktop(browser, baseUrl) {
   assert(armed, 'Inline 2-step action confirmation banner did not appear after Arm');
   await page.evaluate(() => {
     const sr = document.getElementById('gptb-host')?.shadowRoot;
-    sr?.querySelector('[data-role="action-confirm-banner"]')?.scrollIntoView({ block: 'end' });
+    const scroller = sr?.querySelector('.gptb-scroll-area');
+    if (scroller) scroller.scrollTop = 0;
+    sr?.querySelector('[data-role="action-confirm-banner"]')?.scrollIntoView({ block: 'nearest' });
   });
   await page.waitForTimeout(250);
   await shot(page, 'desktop-actions-canary.png');
@@ -376,6 +383,35 @@ async function runShowcaseDesktop(browser, baseUrl) {
   const sharedAuditText = await getShadowText(page, '[data-role="shared-audit-summary"]');
   assert(sharedAuditText.length > 0, 'Shared Quota Audit [data-role="shared-audit-summary"] is empty');
   pass('Pro Tools: Shared Quota Audit', sharedAuditText.replace(/\s+/g, ' ').slice(0, 90));
+
+  // 5. Multi-Account Diff (v3.0)
+  await clickShadow(page, '[data-pro-section="multi-account"]');
+  await clickShadow(page, 'button[data-pro-action="multi-load-demo"]');
+  await clickShadow(page, 'button[data-pro-action="multi-diff-run"]');
+  await waitForShadow(page, '[data-role="multi-account-summary"]', 20_000);
+  const multiText = await getShadowText(page, '[data-role="multi-account-summary"]');
+  assert(multiText.includes('In Both Accounts'), `Unexpected Multi-Account summary: ${multiText}`);
+  pass('Pro Tools v3.0: Multi-Account Diff', multiText.replace(/\s+/g, ' ').slice(0, 90));
+
+  // 6. Burst & Storage ROI Triage (v3.0)
+  await clickShadow(page, '[data-pro-section="burst-triage"]');
+  await clickShadow(page, 'button[data-pro-action="burst-run"]');
+  await waitForShadow(page, '[data-role="burst-triage-summary"]', 20_000);
+  const burstText = await getShadowText(page, '[data-role="burst-triage-summary"]');
+  assert(burstText.includes('Burst Shot Extras'), `Unexpected Burst & ROI summary: ${burstText}`);
+  pass('Pro Tools v3.0: Burst & ROI Triage', burstText.replace(/\s+/g, ' ').slice(0, 90));
+
+  // 7. Automation Playbooks (v3.0): Simulate -> Canary
+  await clickShadow(page, '[data-pro-section="playbooks"]');
+  await clickShadow(page, 'button[data-pro-action="playbook-simulate"]');
+  await waitForShadow(page, '[data-role="playbook-sim-summary"]', 20_000);
+  const simText = await getShadowText(page, '[data-role="playbook-sim-summary"]');
+  assert(simText.includes('Unique Items'), `Unexpected Playbook simulation: ${simText}`);
+  await clickShadow(page, 'button[data-pro-action="playbook-canary"]');
+  await waitForShadow(page, '[data-role="playbook-result"]', 20_000);
+  const playResText = await getShadowText(page, '[data-role="playbook-result"]');
+  assert(playResText.includes('Canary'), `Expected Playbook Canary result, got: ${playResText}`);
+  pass('Pro Tools v3.0: Automation Playbooks (simulate -> canary)', playResText.replace(/\s+/g, ' ').slice(0, 90));
 
   // Verify Date Restorer and Logs & Settings tabs
   for (const tabId of ['date-restorer', 'logs']) {

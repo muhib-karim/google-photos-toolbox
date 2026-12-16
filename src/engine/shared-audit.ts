@@ -1,356 +1,125 @@
-import type {
-  Album,
-  MediaItem,
-  SharedAlbumQuotaRow,
-  SharedQuotaAuditReport,
-} from '../types';
+import type { Album, MediaItem, SharedAlbumQuotaRow, SharedQuotaAuditReport } from '../types';
+import { escapeCsvCell, formatIsoTimestamp, getConsumingBytes } from './shared';
 
-const TOP_OFFENDERS_LIMIT = 5;
-const STORAGE_SAVER_RECLAIM_FACTOR = 0.6;
-const FORMULA_INJECTION_RE = /^[=+\-@\t\r\n]/;
-const LEADING_WS_FORMULA_RE = /^[\s\u200B-\u200D\uFEFF]*[=+\-@]/;
-
-const SHARED_AUDIT_CSV_HEADERS = [
-  'recordType',
-  'key',
-  'dedupKey',
-  'titleOrFileName',
-  'isShared',
-  'isOwned',
-  'isOriginalQuality',
-  'itemCount',
-  'consumingCount',
-  'consumingBytes',
-  'nonOwnedConsumingBytes',
-  'estimatedReclaimBytes',
-  'timestampISO',
+const RECLAIM_FACTOR = 0.6;
+const CSV_HEADERS = [
+  'recordType', 'key', 'dedupKey', 'titleOrFileName', 'isShared', 'isOwned', 'isOriginalQuality',
+  'itemCount', 'consumingCount', 'consumingBytes', 'nonOwnedConsumingBytes', 'estimatedReclaimBytes', 'timestampISO',
 ] as const;
 
-function getConsumingBytes(item: MediaItem): number {
-  if (item.takesUpSpace !== true) return 0;
-  if (typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0) {
-    return item.size;
-  }
-  if (
-    typeof item.spaceTaken === 'number' &&
-    Number.isFinite(item.spaceTaken) &&
-    item.spaceTaken > 0
-  ) {
-    return item.spaceTaken;
-  }
-  return 0;
-}
+const byBytesDesc = (a: MediaItem, b: MediaItem): number =>
+  (getConsumingBytes(b) - getConsumingBytes(a)) || a.mediaKey.localeCompare(b.mediaKey);
 
-function compareByConsumingBytesDesc(a: MediaItem, b: MediaItem): number {
-  const diff = getConsumingBytes(b) - getConsumingBytes(a);
-  if (diff !== 0) return diff;
-  return a.mediaKey.localeCompare(b.mediaKey);
-}
-
-function formatIsoTimestamp(ms: number | undefined): string {
-  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
-}
-
-function escapeSafeCsvCell(value: unknown): string {
-  if (value === undefined || value === null) return '';
-  let str = String(value);
-  if (
-    typeof value === 'string' &&
-    (FORMULA_INJECTION_RE.test(str) || LEADING_WS_FORMULA_RE.test(str))
-  ) {
-    str = `'${str}`;
-  }
-  if (
-    str.includes(',') ||
-    str.includes('"') ||
-    str.includes('\n') ||
-    str.includes('\r')
-  ) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-/**
- * Audits quota impact across shared albums, non-owned saved media, and partner-shared
- * items with strict deduplication so an item in multiple shared albums is never double-counted.
- */
+/** Audits quota impact across shared albums, non-owned saves & partner-shared items with strict cross-album deduplication. */
 export function auditSharedLibraryQuota(
-  items: readonly MediaItem[],
-  albums: readonly Album[],
-  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>,
-  partnerSharedKeys?: ReadonlySet<string>
+  items: readonly MediaItem[], albums: readonly Album[],
+  albumMembership?: ReadonlyMap<string, ReadonlySet<string>>, partnerSharedKeys?: ReadonlySet<string>
 ): SharedQuotaAuditReport {
-  const byMediaKey = new Map<string, MediaItem>();
-  const byDedupKey = new Map<string, MediaItem>();
-  const fallbackBySourceAlbum = new Map<string, MediaItem[]>();
+  const byMedia = new Map<string, MediaItem>(), byDedup = new Map<string, MediaItem>();
+  const fallbackByAlbum = new Map<string, MediaItem[]>(), hogMap = new Map<string, MediaItem>();
+  let totalLibConsuming = 0, nonOwnedCount = 0, nonOwnedBytes = 0, partnerCount = 0, partnerBytes = 0;
 
-  let totalLibraryConsumingBytes = 0;
-  let nonOwnedConsumingCount = 0;
-  let nonOwnedConsumingBytes = 0;
-  let partnerSharedConsumingCount = 0;
-  let partnerSharedConsumingBytes = 0;
-
-  const invisibleHogMap = new Map<string, MediaItem>();
-
-  // Single-pass index + library-wide non-owned & partner-shared accounting.
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (item.mediaKey) {
-      byMediaKey.set(item.mediaKey, item);
-    }
-    if (item.dedupKey && !byDedupKey.has(item.dedupKey)) {
-      byDedupKey.set(item.dedupKey, item);
-    }
+  for (const item of items) {
+    if (item.mediaKey) byMedia.set(item.mediaKey, item);
+    if (item.dedupKey && !byDedup.has(item.dedupKey)) byDedup.set(item.dedupKey, item);
     if (!albumMembership && item.sourceAlbumMediaKey) {
-      let bucket = fallbackBySourceAlbum.get(item.sourceAlbumMediaKey);
-      if (!bucket) {
-        bucket = [];
-        fallbackBySourceAlbum.set(item.sourceAlbumMediaKey, bucket);
-      }
-      bucket.push(item);
+      let b = fallbackByAlbum.get(item.sourceAlbumMediaKey);
+      if (!b) fallbackByAlbum.set(item.sourceAlbumMediaKey, (b = []));
+      b.push(item);
     }
-
     if (item.takesUpSpace !== true) continue;
-
     const bytes = getConsumingBytes(item);
-    totalLibraryConsumingBytes += bytes;
-
-    if (item.isOwned === false) {
-      nonOwnedConsumingCount++;
-      nonOwnedConsumingBytes += bytes;
-      invisibleHogMap.set(item.mediaKey, item);
-    }
-
-    if (
-      partnerSharedKeys &&
-      ((item.mediaKey && partnerSharedKeys.has(item.mediaKey)) ||
-        (item.dedupKey && partnerSharedKeys.has(item.dedupKey)))
-    ) {
-      partnerSharedConsumingCount++;
-      partnerSharedConsumingBytes += bytes;
-      invisibleHogMap.set(item.mediaKey, item);
+    totalLibConsuming += bytes;
+    if (item.isOwned === false) { nonOwnedCount++; nonOwnedBytes += bytes; hogMap.set(item.mediaKey, item); }
+    if (partnerSharedKeys && ((item.mediaKey && partnerSharedKeys.has(item.mediaKey)) || (item.dedupKey && partnerSharedKeys.has(item.dedupKey)))) {
+      partnerCount++; partnerBytes += bytes; hogMap.set(item.mediaKey, item);
     }
   }
 
-  // Per-shared-album breakdown with strict per-album and cross-album deduplication.
-  const sharedAlbumConsumingMap = new Map<string, MediaItem>();
+  const sharedConsumingMap = new Map<string, MediaItem>();
   const albumRows: SharedAlbumQuotaRow[] = [];
-  const seenAlbumKeys = new Set<string>();
+  const seenAlbums = new Set<string>();
 
-  const processAlbum = (
-    albumKey: string,
-    title: string,
-    isShared: boolean,
-    fallbackItemCount: number | undefined
-  ): void => {
-    const uniqueItems = new Map<string, MediaItem>();
+  const processAlbum = (albumKey: string, title: string, isShared: boolean, fallbackCount?: number): void => {
+    const unique = new Map<string, MediaItem>();
     const memberSet = albumMembership?.get(albumKey);
-
     if (memberSet) {
-      for (const key of memberSet) {
-        const resolved = byMediaKey.get(key) ?? byDedupKey.get(key);
-        if (resolved) {
-          uniqueItems.set(resolved.mediaKey, resolved);
-        }
-      }
+      for (const k of memberSet) { const it = byMedia.get(k) ?? byDedup.get(k); if (it) unique.set(it.mediaKey, it); }
     } else if (!albumMembership) {
-      const linked = fallbackBySourceAlbum.get(albumKey);
-      if (linked) {
-        for (let i = 0; i < linked.length; i++) {
-          uniqueItems.set(linked[i].mediaKey, linked[i]);
-        }
-      }
+      for (const it of fallbackByAlbum.get(albumKey) ?? []) unique.set(it.mediaKey, it);
     }
 
-    const consumingItems: MediaItem[] = [];
-    let consumingCount = 0;
-    let consumingBytes = 0;
-    let albumNonOwnedCount = 0;
-    let albumNonOwnedBytes = 0;
-    let originalQualityConsumingBytes = 0;
-
-    for (const item of uniqueItems.values()) {
+    const consuming: MediaItem[] = [];
+    let consumingBytes = 0, nonOwnedCnt = 0, nonOwnedB = 0, origBytes = 0;
+    for (const item of unique.values()) {
       if (item.takesUpSpace !== true) continue;
-      const bytes = getConsumingBytes(item);
-      consumingCount++;
-      consumingBytes += bytes;
-      consumingItems.push(item);
-
-      if (item.isOwned === false) {
-        albumNonOwnedCount++;
-        albumNonOwnedBytes += bytes;
-      }
-      if (item.isOriginalQuality === true) {
-        originalQualityConsumingBytes += bytes;
-      }
+      const b = getConsumingBytes(item);
+      consuming.push(item); consumingBytes += b;
+      if (item.isOwned === false) { nonOwnedCnt++; nonOwnedB += b; }
+      if (item.isOriginalQuality === true) origBytes += b;
     }
+    if (!isShared && nonOwnedCnt === 0) return;
 
-    if (!isShared && albumNonOwnedCount === 0) {
-      return;
-    }
-
-    consumingItems.sort(compareByConsumingBytesDesc);
-    const topOffenders = consumingItems.slice(0, TOP_OFFENDERS_LIMIT);
-
-    if (isShared) {
-      for (let i = 0; i < consumingItems.length; i++) {
-        const item = consumingItems[i];
-        sharedAlbumConsumingMap.set(item.mediaKey, item);
-        invisibleHogMap.set(item.mediaKey, item);
-      }
-    }
-
-    const totalItems =
-      uniqueItems.size > 0
-        ? uniqueItems.size
-        : memberSet
-          ? 0
-          : Math.max(0, fallbackItemCount ?? 0);
+    consuming.sort(byBytesDesc);
+    if (isShared) for (const it of consuming) { sharedConsumingMap.set(it.mediaKey, it); hogMap.set(it.mediaKey, it); }
 
     albumRows.push({
-      albumKey,
-      title,
-      isShared,
-      totalItems,
-      consumingCount,
-      consumingBytes,
-      nonOwnedConsumingCount: albumNonOwnedCount,
-      nonOwnedConsumingBytes: albumNonOwnedBytes,
-      originalQualityConsumingBytes,
-      topOffenders,
+      albumKey, title, isShared,
+      totalItems: unique.size > 0 ? unique.size : memberSet ? 0 : Math.max(0, fallbackCount ?? 0),
+      consumingCount: consuming.length, consumingBytes,
+      nonOwnedConsumingCount: nonOwnedCnt, nonOwnedConsumingBytes: nonOwnedB,
+      originalQualityConsumingBytes: origBytes, topOffenders: consuming.slice(0, 5),
     });
   };
 
-  for (let i = 0; i < albums.length; i++) {
-    const album = albums[i];
-    if (!album.mediaKey || seenAlbumKeys.has(album.mediaKey)) continue;
-    seenAlbumKeys.add(album.mediaKey);
-    processAlbum(
-      album.mediaKey,
-      album.title?.trim() || album.mediaKey,
-      album.isShared === true,
-      album.itemCount
-    );
+  for (const a of albums) {
+    if (!a.mediaKey || seenAlbums.has(a.mediaKey)) continue;
+    seenAlbums.add(a.mediaKey);
+    processAlbum(a.mediaKey, a.title?.trim() || a.mediaKey, a.isShared === true, a.itemCount);
   }
-
-  // Also check any album keys present only in albumMembership that contain non-owned consuming items.
   if (albumMembership) {
-    for (const albumKey of albumMembership.keys()) {
-      if (seenAlbumKeys.has(albumKey)) continue;
-      seenAlbumKeys.add(albumKey);
-      processAlbum(albumKey, albumKey, false, undefined);
+    for (const ak of albumMembership.keys()) {
+      if (!seenAlbums.has(ak)) { seenAlbums.add(ak); processAlbum(ak, ak, false); }
     }
   }
 
-  albumRows.sort((a, b) => {
-    if (b.consumingBytes !== a.consumingBytes) {
-      return b.consumingBytes - a.consumingBytes;
-    }
-    if (b.consumingCount !== a.consumingCount) {
-      return b.consumingCount - a.consumingCount;
-    }
-    return a.albumKey.localeCompare(b.albumKey);
-  });
-
-  // Deduplicated grand totals across all shared albums & invisible quota hogs.
+  albumRows.sort((a, b) => (b.consumingBytes - a.consumingBytes) || (b.consumingCount - a.consumingCount) || a.albumKey.localeCompare(b.albumKey));
   let sharedAlbumConsumingBytes = 0;
-  for (const item of sharedAlbumConsumingMap.values()) {
-    sharedAlbumConsumingBytes += getConsumingBytes(item);
+  for (const it of sharedConsumingMap.values()) sharedAlbumConsumingBytes += getConsumingBytes(it);
+
+  const invisibleHogItems = Array.from(hogMap.values()).sort(byBytesDesc);
+  let hogBytes = 0, origHogBytes = 0;
+  for (const it of invisibleHogItems) {
+    const b = getConsumingBytes(it);
+    hogBytes += b;
+    if (it.isOriginalQuality === true) origHogBytes += b;
   }
-
-  const invisibleHogItems = Array.from(invisibleHogMap.values()).sort(
-    compareByConsumingBytesDesc
-  );
-
-  let invisibleHogBytes = 0;
-  let originalQualityHogBytes = 0;
-  for (let i = 0; i < invisibleHogItems.length; i++) {
-    const item = invisibleHogItems[i];
-    const bytes = getConsumingBytes(item);
-    invisibleHogBytes += bytes;
-    if (item.isOriginalQuality === true) {
-      originalQualityHogBytes += bytes;
-    }
-  }
-
-  const estimatedStorageSaverReclaimBytes = Math.round(
-    originalQualityHogBytes * STORAGE_SAVER_RECLAIM_FACTOR
-  );
-  const percentOfQuotaInShared =
-    totalLibraryConsumingBytes > 0
-      ? Number(((invisibleHogBytes / totalLibraryConsumingBytes) * 100).toFixed(1))
-      : 0;
 
   return {
-    totalLibraryConsumingBytes,
-    sharedAlbumConsumingCount: sharedAlbumConsumingMap.size,
+    totalLibraryConsumingBytes: totalLibConsuming,
+    sharedAlbumConsumingCount: sharedConsumingMap.size,
     sharedAlbumConsumingBytes,
-    nonOwnedConsumingCount,
-    nonOwnedConsumingBytes,
-    partnerSharedConsumingCount,
-    partnerSharedConsumingBytes,
-    estimatedStorageSaverReclaimBytes,
-    percentOfQuotaInShared,
+    nonOwnedConsumingCount: nonOwnedCount,
+    nonOwnedConsumingBytes: nonOwnedBytes,
+    partnerSharedConsumingCount: partnerCount,
+    partnerSharedConsumingBytes: partnerBytes,
+    estimatedStorageSaverReclaimBytes: Math.round(origHogBytes * RECLAIM_FACTOR),
+    percentOfQuotaInShared: totalLibConsuming > 0 ? Number(((hogBytes / totalLibConsuming) * 100).toFixed(1)) : 0,
     albums: albumRows,
     invisibleHogItems,
   };
 }
 
-/**
- * Serializes a {@link SharedQuotaAuditReport} into an RFC 4180 compliant CSV with
- * spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`).
- */
+/** Serializes SharedQuotaAuditReport into RFC 4180 formula-safe CSV. */
 export function buildSharedAuditCsv(report: SharedQuotaAuditReport): string {
-  const lines: string[] = [SHARED_AUDIT_CSV_HEADERS.join(',')];
-
-  for (let i = 0; i < report.albums.length; i++) {
-    const album = report.albums[i];
-    const row = [
-      'album',
-      album.albumKey,
-      '',
-      album.title,
-      album.isShared,
-      '',
-      '',
-      album.totalItems,
-      album.consumingCount,
-      album.consumingBytes,
-      album.nonOwnedConsumingBytes,
-      Math.round(album.originalQualityConsumingBytes * STORAGE_SAVER_RECLAIM_FACTOR),
-      '',
-    ];
-    lines.push(row.map(escapeSafeCsvCell).join(','));
+  const safe = (v: unknown) => escapeCsvCell(v, typeof v === 'string');
+  const lines = [CSV_HEADERS.join(',')];
+  for (const a of report.albums) {
+    lines.push(['album', a.albumKey, '', a.title, a.isShared, '', '', a.totalItems, a.consumingCount, a.consumingBytes, a.nonOwnedConsumingBytes, Math.round(a.originalQualityConsumingBytes * RECLAIM_FACTOR), ''].map(safe).join(','));
   }
-
-  for (let i = 0; i < report.invisibleHogItems.length; i++) {
-    const item = report.invisibleHogItems[i];
-    const bytes = getConsumingBytes(item);
-    const nonOwnedBytes = item.isOwned === false ? bytes : 0;
-    const reclaimBytes =
-      item.isOriginalQuality === true
-        ? Math.round(bytes * STORAGE_SAVER_RECLAIM_FACTOR)
-        : 0;
-    const row = [
-      'item',
-      item.mediaKey,
-      item.dedupKey,
-      item.fileName ?? '',
-      '',
-      item.isOwned ?? '',
-      item.isOriginalQuality ?? '',
-      1,
-      1,
-      bytes,
-      nonOwnedBytes,
-      reclaimBytes,
-      formatIsoTimestamp(item.timestamp),
-    ];
-    lines.push(row.map(escapeSafeCsvCell).join(','));
+  for (const it of report.invisibleHogItems) {
+    const b = getConsumingBytes(it);
+    lines.push(['item', it.mediaKey, it.dedupKey, it.fileName ?? '', '', it.isOwned ?? '', it.isOriginalQuality ?? '', 1, 1, b, it.isOwned === false ? b : 0, it.isOriginalQuality === true ? Math.round(b * RECLAIM_FACTOR) : 0, formatIsoTimestamp(it.timestamp)].map(safe).join(','));
   }
-
   return lines.join('\r\n');
 }

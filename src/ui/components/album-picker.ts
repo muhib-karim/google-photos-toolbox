@@ -1,17 +1,9 @@
 import type { Album } from '../../types';
-import { clearChildren, el, ICONS, svgIcon } from '../dom-helpers';
+import { badge, btn, clearChildren, el, hdr, ICONS, row, sub, svgIcon } from '../dom-helpers';
 
-export interface AlbumPickerOptions {
-  label?: string;
-  placeholder?: string;
-  onRefresh?: () => void | Promise<void>;
-  onChange?: (selectedKeys: string[]) => void;
-}
+export interface AlbumPickerOptions { label?: string; placeholder?: string; onRefresh?: () => void | Promise<void>; onChange?: (selectedKeys: string[]) => void; }
 
-/**
- * Searchable, touch-friendly album multi-selector built with pure DOM nodes.
- * Replaces desktop-only <select multiple> controls that break on mobile browsers.
- */
+/** Searchable, touch-friendly album multi-selector built with pure DOM nodes. */
 export class AlbumPicker {
   public readonly element: HTMLElement;
   public onChange?: (selectedKeys: string[]) => void;
@@ -19,198 +11,69 @@ export class AlbumPicker {
   private albums: Album[] = [];
   private selected = new Set<string>();
   private searchQuery = '';
-
-  private readonly searchInput: HTMLInputElement;
   private readonly listEl: HTMLElement;
   private readonly countBadge: HTMLElement;
-  private readonly onRefresh?: () => void | Promise<void>;
 
   constructor(options: AlbumPickerOptions = {}) {
     this.onChange = options.onChange;
-    this.onRefresh = options.onRefresh;
+    this.countBadge = badge('0 selected', 'accent', { 'data-role': 'album-selected-count' });
+    const search = el('input', { type: 'search', className: 'gptb-input', placeholder: options.placeholder ?? 'Search albums by title…', 'aria-label': options.label ?? 'Search albums', 'data-role': 'album-search' });
+    search.addEventListener('input', () => { this.searchQuery = search.value.trim(); this.renderList(); });
 
-    this.countBadge = el('span', { className: 'gptb-badge gptb-badge-accent', 'data-role': 'album-selected-count' }, '0 selected');
+    const quick = (action: string, label: string, fn: () => void, cls = 'gptb-btn-sm') =>
+      btn(label, () => { fn(); this.renderList(); this.onChange?.(this.getSelectedKeys()); }, { 'data-album-action': action }, cls);
 
-    this.searchInput = el('input', {
-      type: 'search',
-      className: 'gptb-input',
-      placeholder: options.placeholder ?? 'Search albums by title…',
-      'aria-label': options.label ?? 'Search albums',
-      'data-role': 'album-search',
-    });
-
-    this.searchInput.addEventListener('input', () => {
-      this.searchQuery = this.searchInput.value.trim();
-      this.renderList();
-    });
-
-    const refreshBtn = el(
-      'button',
-      { type: 'button', className: 'gptb-btn gptb-btn-sm', 'data-album-action': 'refresh' },
-      svgIcon(ICONS.refresh, 15),
-      'Refresh'
-    );
-    refreshBtn.addEventListener('click', () => {
-      void this.onRefresh?.();
-    });
-
-    const quickBtn = (
-      action: string,
-      label: string,
-      onClick: () => void,
-      extraClass = ''
-    ): HTMLButtonElement => {
-      const btn = el(
-        'button',
-        {
-          type: 'button',
-          className: extraClass ? `gptb-btn gptb-btn-sm ${extraClass}` : 'gptb-btn gptb-btn-sm',
-          'data-album-action': action,
-        },
-        label
-      );
-      btn.addEventListener('click', () => {
-        onClick();
-        this.renderList();
-        this.emitChange();
-      });
-      return btn;
-    };
-
-    const headerRow = el(
-      'div',
-      { className: 'gptb-card-header' },
-      el('span', { className: 'gptb-label' }, options.label ?? 'Albums'),
-      this.countBadge
-    );
-
-    const actionsRow = el(
-      'div',
-      { className: 'gptb-row' },
-      refreshBtn,
-      quickBtn('all', 'All', () => {
-        for (const album of this.getFilteredAlbums()) this.selected.add(album.mediaKey);
-      }),
-      quickBtn('shared', 'Shared', () => {
-        this.selected = new Set(this.albums.filter((a) => a.isShared).map((a) => a.mediaKey));
-      }),
-      quickBtn('non-shared', 'Non-Shared', () => {
-        this.selected = new Set(this.albums.filter((a) => !a.isShared).map((a) => a.mediaKey));
-      }),
-      quickBtn('clear', 'Clear', () => this.selected.clear(), 'gptb-btn-ghost')
-    );
-
-    this.listEl = el('div', {
-      className: 'gptb-album-list',
-      role: 'group',
-      'aria-label': options.label ?? 'Album list',
-      'data-role': 'album-list',
-    });
-
-    this.element = el(
-      'div',
-      { className: 'gptb-album-picker', 'data-component': 'album-picker' },
-      headerRow,
-      this.searchInput,
-      actionsRow,
+    this.listEl = el('div', { className: 'gptb-album-list', role: 'group', 'aria-label': options.label ?? 'Album list', 'data-role': 'album-list' });
+    this.element = el('div', { className: 'gptb-album-picker', 'data-component': 'album-picker' },
+      hdr(el('span', { className: 'gptb-label' }, options.label ?? 'Albums'), this.countBadge),
+      search,
+      row(
+        btn([svgIcon(ICONS.refresh, 15), 'Refresh'], () => { void options.onRefresh?.(); }, { 'data-album-action': 'refresh' }, 'gptb-btn-sm'),
+        quick('all', 'All', () => { for (const a of this.getFiltered()) this.selected.add(a.mediaKey); }),
+        quick('shared', 'Shared', () => { this.selected = new Set(this.albums.filter((a) => a.isShared).map((a) => a.mediaKey)); }),
+        quick('non-shared', 'Non-Shared', () => { this.selected = new Set(this.albums.filter((a) => !a.isShared).map((a) => a.mediaKey)); }),
+        quick('clear', 'Clear', () => this.selected.clear(), 'gptb-btn-sm gptb-btn-ghost')
+      ),
       this.listEl
     );
-
     this.renderList();
   }
 
-  public setAlbums(albums: Album[]): void {
-    this.albums = [...albums];
-    this.renderList();
-  }
+  public setAlbums(albums: Album[]): void { this.albums = [...albums]; this.renderList(); }
+  public getSelectedKeys(): string[] { return Array.from(this.selected); }
+  public setSelectedKeys(keys: string[]): void { this.selected = new Set(keys); this.renderList(); }
 
-  public getSelectedKeys(): string[] {
-    return Array.from(this.selected);
-  }
-
-  public setSelectedKeys(keys: string[]): void {
-    this.selected = new Set(keys);
-    this.renderList();
-  }
-
-  private getFilteredAlbums(): Album[] {
+  private getFiltered(): Album[] {
     if (!this.searchQuery) return this.albums;
-    const needle = this.searchQuery.toLowerCase();
-    return this.albums.filter((album) => {
-      const title = (album.title ?? 'Untitled Album').toLowerCase();
-      return title.includes(needle) || album.mediaKey.toLowerCase().includes(needle);
-    });
+    const q = this.searchQuery.toLowerCase();
+    return this.albums.filter((a) => (a.title ?? 'Untitled Album').toLowerCase().includes(q) || a.mediaKey.toLowerCase().includes(q));
   }
 
   private renderList(): void {
     clearChildren(this.listEl);
     this.countBadge.textContent = `${this.selected.size} selected`;
-
-    if (this.albums.length === 0) {
-      this.listEl.appendChild(
-        el(
-          'div',
-          { className: 'gptb-card-sub', 'data-role': 'album-empty' },
-          'No albums loaded yet. Tap Refresh to fetch your albums.'
-        )
-      );
+    const filtered = this.getFiltered();
+    if (!this.albums.length || !filtered.length) {
+      this.listEl.appendChild(sub(this.albums.length ? `No albums match "${this.searchQuery}".` : 'No albums loaded yet. Tap Refresh to fetch your albums.', { 'data-role': 'album-empty' }));
       return;
     }
-
-    const filtered = this.getFilteredAlbums();
-    if (filtered.length === 0) {
-      this.listEl.appendChild(
-        el(
-          'div',
-          { className: 'gptb-card-sub', 'data-role': 'album-empty' },
-          `No albums match "${this.searchQuery}".`
-        )
-      );
-      return;
-    }
-
     const frag = document.createDocumentFragment();
-    for (const album of filtered) {
-      const isChecked = this.selected.has(album.mediaKey);
-      const checkbox = el('input', {
-        type: 'checkbox',
-        checked: isChecked,
-        'data-album-checkbox': album.mediaKey,
-      });
-
-      const row = el(
-        'label',
-        {
-          className: isChecked ? 'gptb-album-item is-selected' : 'gptb-album-item',
-          'data-album-key': album.mediaKey,
-        },
-        checkbox,
-        el('span', { className: 'gptb-album-title' }, album.title || 'Untitled Album'),
-        album.isShared ? el('span', { className: 'gptb-badge gptb-badge-accent' }, 'Shared') : null,
-        album.itemCount !== undefined
-          ? el('span', { className: 'gptb-album-meta' }, `${album.itemCount} items`)
-          : null
+    for (const a of filtered) {
+      const checked = this.selected.has(a.mediaKey);
+      const cb = el('input', { type: 'checkbox', checked, 'data-album-checkbox': a.mediaKey });
+      const item = el('label', { className: checked ? 'gptb-album-item is-selected' : 'gptb-album-item', 'data-album-key': a.mediaKey },
+        cb, el('span', { className: 'gptb-album-title' }, a.title || 'Untitled Album'),
+        a.isShared ? badge('Shared', 'accent') : null,
+        a.itemCount !== undefined ? el('span', { className: 'gptb-album-meta' }, `${a.itemCount} items`) : null
       );
-
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked) {
-          this.selected.add(album.mediaKey);
-          row.classList.add('is-selected');
-        } else {
-          this.selected.delete(album.mediaKey);
-          row.classList.remove('is-selected');
-        }
+      cb.addEventListener('change', () => {
+        if (cb.checked) this.selected.add(a.mediaKey); else this.selected.delete(a.mediaKey);
+        item.classList.toggle('is-selected', cb.checked);
         this.countBadge.textContent = `${this.selected.size} selected`;
-        this.emitChange();
+        this.onChange?.(this.getSelectedKeys());
       });
-
-      frag.appendChild(row);
+      frag.appendChild(item);
     }
-
     this.listEl.appendChild(frag);
-  }
-
-  private emitChange(): void {
-    this.onChange?.(this.getSelectedKeys());
   }
 }
