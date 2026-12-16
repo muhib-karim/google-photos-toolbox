@@ -5,26 +5,98 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Google Photos Toolbox</title>
     <style>
-      :root{color-scheme:dark;--bg:#0f131a;--surface:#171d27;--border:#283244;--text:#edf2f7;--muted:#9aa7bc;--accent:#4c8dff;--accent-hover:#679eff;--ok:#34d399}
-      *{box-sizing:border-box}
-      body{margin:0;min-width:280px;width:300px;max-width:340px;padding:14px;background:var(--bg);color:var(--text);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-      .header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-      .badge-icon{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2563eb,#10b981);display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff;flex-shrink:0}
-      .title{font-size:14px;font-weight:600;margin:0}
-      .subtitle{margin:1px 0 0;color:var(--muted);font-size:11.5px}
-      .card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px}
-      .status-row{display:flex;align-items:center;gap:8px;font-size:12px}
-      .dot{width:8px;height:8px;border-radius:999px;background:var(--muted);flex-shrink:0}
-      .dot.active{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.55)}
-      .btn{width:100%;border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;font-weight:600;font-size:13px;cursor:pointer;transition:background .15s ease}
-      .btn:hover{background:var(--accent-hover)}
-      .btn:disabled{opacity:.6;cursor:default}
-      .footer{margin-top:10px;display:flex;justify-content:space-between;color:var(--muted);font-size:11px}
+      :root {
+        color-scheme: dark;
+        --bg: #0A0B0D;
+        --surface: #111318;
+        --surface-raised: #181B22;
+        --border: #222630;
+        --border-strong: #2F3542;
+        --text: #F3F4F6;
+        --muted: #9CA3AF;
+        --soft: #6B7280;
+        --accent: #3B82F6;
+        --accent-hover: #60A5FA;
+        --ok: #10B981;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-width: 280px;
+        width: 300px;
+        max-width: 340px;
+        padding: 16px;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+      .mark {
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+      .title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+      .subtitle { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+      }
+      .status-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--soft); flex-shrink: 0; }
+      .dot.active { background: var(--ok); }
+      .status-row:has(.dot.active) { color: var(--text); }
+      .btn {
+        width: 100%;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        padding: 9px 12px;
+        background: var(--accent);
+        color: #FFFFFF;
+        font-family: inherit;
+        font-weight: 500;
+        font-size: 13px;
+        cursor: pointer;
+        transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .btn:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+      .btn:active:not(:disabled) { transform: scale(0.98); }
+      .btn:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+      .btn:disabled { opacity: 0.6; cursor: default; }
+      .footer {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        color: var(--soft);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .btn { transition: none; }
+      }
     </style>
   </head>
   <body>
     <div class="header">
-      <div class="badge-icon" aria-hidden="true">PT</div>
+      <div class="mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F3F4F6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" stroke="#2F3542" />
+          <circle cx="12" cy="12" r="4" stroke="#3B82F6" />
+          <path d="M12 3v5M21 12h-5M12 21v-5M3 12h5" stroke="#9CA3AF" />
+        </svg>
+      </div>
       <div><h1 class="title">Google Photos Toolbox</h1><p class="subtitle">{{SUBTITLE}}</p></div>
     </div>
     <div class="card"><div class="status-row"><span id="status-dot" class="dot"></span><span id="status-text">Checking active tab…</span></div></div>

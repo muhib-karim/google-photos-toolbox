@@ -1,15 +1,15 @@
 /** Isolated Shadow DOM stylesheet (Dark + [data-theme="light"], Desktop split-pane + Mobile bottom sheet). */
 export const TOOLBOX_CSS = `
-:host{all:initial;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.45;color-scheme:dark;
-  --gptb-bg:#0c0e14;--gptb-surface:#131722;--gptb-surface-2:#1a2030;--gptb-surface-3:#232b3e;
-  --gptb-border:rgba(255,255,255,.09);--gptb-border-strong:rgba(255,255,255,.18);
-  --gptb-text:#f3f5f9;--gptb-text-muted:#98a2b8;--gptb-text-soft:#6f7a92;
-  --gptb-accent:#4f8cff;--gptb-accent-hover:#3b78f5;--gptb-accent-soft:rgba(79,140,255,.16);
-  --gptb-success:#34d399;--gptb-success-soft:rgba(52,211,153,.14);
-  --gptb-warn:#fbbf24;--gptb-warn-soft:rgba(251,191,36,.14);
-  --gptb-danger:#fb7185;--gptb-danger-soft:rgba(251,113,133,.14);
-  --gptb-shadow:0 24px 64px rgba(0,0,0,.65);--gptb-radius:14px;--gptb-radius-sm:10px;--gptb-radius-pill:999px;
-  --gptb-backdrop:rgba(4,6,12,.72);--gptb-mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace}
+:host{all:initial;font-family:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.45;color-scheme:dark;
+  --gptb-bg:#0A0B0D;--gptb-surface:#111318;--gptb-surface-2:#181B22;--gptb-surface-3:#222630;
+  --gptb-border:#222630;--gptb-border-strong:#2F3542;
+  --gptb-text:#F3F4F6;--gptb-text-muted:#9CA3AF;--gptb-text-soft:#6B7280;
+  --gptb-accent:#3B82F6;--gptb-accent-hover:#60A5FA;--gptb-accent-soft:rgba(59,130,246,.14);
+  --gptb-success:#10B981;--gptb-success-soft:rgba(16,185,129,.12);
+  --gptb-warn:#D97706;--gptb-warn-soft:rgba(217,119,6,.12);
+  --gptb-danger:#E11D48;--gptb-danger-soft:rgba(225,29,72,.12);
+  --gptb-shadow:0 16px 40px rgba(0,0,0,.6);--gptb-radius:8px;--gptb-radius-sm:6px;--gptb-radius-pill:999px;
+  --gptb-backdrop:rgba(5,6,8,.78);--gptb-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 .gptb-root[data-theme="light"]{color-scheme:light;
   --gptb-bg:#f6f8fc;--gptb-surface:#fff;--gptb-surface-2:#eef2f9;--gptb-surface-3:#e2e8f4;
   --gptb-border:rgba(15,23,42,.1);--gptb-border-strong:rgba(15,23,42,.2);
@@ -36,11 +36,11 @@ export const TOOLBOX_CSS = `
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--gptb-accent);outline-offset:2px}
 
 /* FAB */
-#gptb-fab{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:2147483640;display:inline-flex;align-items:center;gap:8px;min-height:44px;min-width:44px;padding:0 16px;border-radius:var(--gptb-radius-pill);border:1px solid var(--gptb-border-strong);background:linear-gradient(135deg,#1a2338 0%,#0f1422 100%);color:#f8fafc;font-weight:600;font-size:13px;letter-spacing:.01em;box-shadow:0 10px 30px rgba(0,0,0,.45),0 0 0 1px rgba(79,140,255,.25);user-select:none;touch-action:none;transition:transform .16s ease,box-shadow .16s ease,background .16s ease}
-#gptb-fab:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(0,0,0,.52),0 0 0 1px rgba(79,140,255,.55)}
+#gptb-fab{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));z-index:2147483640;display:inline-flex;align-items:center;gap:8px;min-height:40px;min-width:44px;padding:0 14px;border-radius:var(--gptb-radius-sm);border:1px solid var(--gptb-border-strong);background:var(--gptb-surface);color:var(--gptb-text);font-weight:500;font-size:13px;letter-spacing:0;box-shadow:none;user-select:none;touch-action:none;transition:background .14s ease,border-color .14s ease,transform .12s ease}
+#gptb-fab:hover{background:var(--gptb-surface-2);border-color:var(--gptb-accent)}
 #gptb-fab:active{transform:scale(.97)}
-#gptb-fab .gptb-fab-dot{width:8px;height:8px;border-radius:50%;background:var(--gptb-accent);box-shadow:0 0 8px var(--gptb-accent)}
-#gptb-fab.is-busy .gptb-fab-dot{background:var(--gptb-warn);box-shadow:0 0 8px var(--gptb-warn)}
+#gptb-fab .gptb-fab-dot{width:7px;height:7px;border-radius:50%;background:var(--gptb-accent)}
+#gptb-fab.is-busy .gptb-fab-dot{background:var(--gptb-warn)}
 
 /* Shell, Header & Navigation */
 .gptb-backdrop{position:fixed;inset:0;z-index:2147483645;display:flex;align-items:center;justify-content:center;background:var(--gptb-backdrop);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:16px}
@@ -50,7 +50,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .gptb-header{padding:12px 18px;border-bottom:1px solid var(--gptb-border)}
 .gptb-footer-bar{padding:10px 18px;border-top:1px solid var(--gptb-border)}
 .gptb-brand,.gptb-workspace,.gptb-progress-wrap,.gptb-metric,.gptb-field,.gptb-truncate{min-width:0}
-.gptb-brand-icon{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,var(--gptb-accent),#7c5cff);color:#fff;flex-shrink:0}
+.gptb-brand-icon{width:34px;height:34px;border-radius:6px;display:grid;place-items:center;background:var(--gptb-surface-2);border:1px solid var(--gptb-border-strong);color:var(--gptb-accent);flex-shrink:0}
 .gptb-brand-title{font-size:15px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
 .gptb-brand-meta{font-size:11px;color:var(--gptb-text-muted)}
 .gptb-header-right{gap:8px;flex-shrink:0}
@@ -80,7 +80,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .gptb-progress-track,.gptb-health-bar{width:100%;height:7px;border-radius:var(--gptb-radius-pill);background:var(--gptb-surface-3);overflow:hidden}
 .gptb-health-bar{height:8px}
 .gptb-progress-fill,.gptb-health-bar-fill{height:100%;border-radius:var(--gptb-radius-pill);transition:width .2s ease}
-.gptb-progress-fill{width:0%;background:linear-gradient(90deg,var(--gptb-accent),#60a5fa)}
+.gptb-progress-fill{width:0%;background:var(--gptb-accent)}
 
 .gptb-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;min-width:40px;padding:8px 14px;border:1px solid var(--gptb-border-strong);color:var(--gptb-text);font-family:inherit;font-size:13px;font-weight:600;transition:background .14s ease,border-color .14s ease,transform .1s ease;white-space:nowrap}
 .gptb-btn:hover:not(:disabled){background:var(--gptb-surface-3)}
