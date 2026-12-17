@@ -1,0 +1,19 @@
+{
+  "name": "gptb-cloud-ux-qa",
+  "private": true,
+  "type": "module",
+  "description": "Cloud-only autonomous end-user agent testing, e2e-inc/e2e integration, and cross-surface Judge harness for Google Photos Toolbox",
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.108",
+    "@e2e-dev/web": "^0.17.2",
+    "ai": "^7.1.11",
+    "e2e": "^0.26.1",
+    "playwright": "^1.66.0",
+    "zod": "^4.1.8"
+  },
+  "scripts": {
+    "persona": "node agent-runner.mjs",
+    "explore": "node run-e2e-explore.mjs",
+    "judge": "node judge.mjs"
+  }
+}
