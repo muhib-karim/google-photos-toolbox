@@ -604,31 +604,37 @@ async function main() {
     await applyPersonaEnvToPage(page, persona);
     attachPageDiagnostics(page, runtimeErrors);
 
-    context.on('page', async (newPage) => {
+    context.on('page', (newPage) => {
       attachPageDiagnostics(newPage, runtimeErrors);
-      try {
-        await applyPersonaEnvToPage(newPage, persona);
-        await newPage.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
-        // Guard against chrome.tabs.create racing CDP Fetch attach and redirecting to google.com/photos/about
-        if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(newPage.url())) {
-          await newPage.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+      const setupPromise = (async () => {
+        try {
+          await applyPersonaEnvToPage(newPage, persona);
+          await newPage.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
+          if (persona.surface === 'extension-chromium' && newPage.url() === 'about:blank') {
+            await newPage.waitForURL((u) => u.href !== 'about:blank', { timeout: 5_000 }).catch(() => {});
+          }
+          // Guard against chrome.tabs.create racing CDP Fetch attach and redirecting to google.com/photos/about
+          if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(newPage.url())) {
+            await newPage.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+          }
+          if (!isInScopeUrl(newPage.url(), getScopeOpts())) {
+            result.offOriginBlockedCount += 1;
+            await newPage.close().catch(() => {});
+            return;
+          }
+          page = newPage;
+          await ensureImmediateOverrides(newPage, persona);
+          if (userscriptAutoInject && newPage.url().startsWith('https://photos.google.com')) {
+            await injectUserscriptUnderCsp(newPage, DIST_DIR).catch(() => {});
+          }
+          if (persona.surface === 'extension-chromium' && newPage.url().startsWith('https://photos.google.com')) {
+            await newPage.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
+          }
+        } catch {
+          // ignore transient page open hooks
         }
-        if (!isInScopeUrl(newPage.url(), getScopeOpts())) {
-          result.offOriginBlockedCount += 1;
-          await newPage.close().catch(() => {});
-          return;
-        }
-        page = newPage;
-        await ensureImmediateOverrides(newPage, persona);
-        if (userscriptAutoInject && newPage.url().startsWith('https://photos.google.com')) {
-          await injectUserscriptUnderCsp(newPage, DIST_DIR).catch(() => {});
-        }
-        if (persona.surface === 'extension-chromium' && newPage.url().startsWith('https://photos.google.com')) {
-          await newPage.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
-        }
-      } catch {
-        // ignore transient page open hooks
-      }
+      })();
+      newPage.__qaSetupPromise = setupPromise;
     });
 
     if (persona.surface === 'userscript-bookmarklet') {
@@ -690,6 +696,13 @@ async function main() {
           if (alive) { page = alive; break; }
           await new Promise((r) => setTimeout(r, 250));
         }
+      }
+      if (page.__qaSetupPromise) {
+        await page.__qaSetupPromise.catch(() => {});
+      }
+      if (page.isClosed()) {
+        const alive = context.pages().find((p) => !p.isClosed());
+        if (alive) page = alive;
       }
       await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
       if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(page.url())) {
@@ -843,8 +856,8 @@ async function main() {
         result.successfulActions += 1;
       }
 
-      const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.banners.join('|')}`;
-      const curActSig = `${act.type}:${act.ref || act.key || ''}`;
+      const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.activeTheme}|${obs.dom.scrollY}|${obs.dom.banners.join('|')}`;
+      const curActSig = `${act.type}:${act.ref || act.key || act.direction || ''}`;
       if ((curActSig === lastActionSig && curStateSig === lastStateSig) || realCtrl?.selected || realCtrl?.disabled) {
         repeatCount += 1;
         const altControls = obs.dom.controls

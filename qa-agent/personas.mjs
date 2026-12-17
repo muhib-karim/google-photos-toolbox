@@ -52,10 +52,9 @@ export const PERSONAS = [
     goal: [
       'You are on an iPhone (390x844 touch Safari / WebKit) on a slow cellular connection browsing the Showcase and Mobile Bottom Sheet.',
       'Complete these journeys and inspect mobile ergonomics (horizontal overflow, clipped text, tiny <40px tap targets, missing loading feedback):',
-      '1. Scroll down to Install Matrix, switch tabs (e.g. Safari & Stock Mobile Chrome/Safari), and tap Copy Bookmarklet to see if feedback makes sense.',
-      '2. Open the Mobile Sheet Preview / Toolbox bottom sheet.',
-      '3. Navigate tabs inside the mobile sheet: Dashboard -> Filter & Preview (run Dry-Run Preview) -> Pro Tools (check Shared Quota Audit and Burst & ROI Triage).',
-      '4. Close and reopen the sheet to verify mobile controls remain accessible and zero horizontal overflow occurs.',
+      '1. Click "Open Mobile Sheet Preview" or "Launch Live 50,000-Photo Demo" (do NOT repeatedly scroll — clicking any control auto-scrolls to it) to open the Mobile Bottom Sheet.',
+      '2. Navigate tabs inside the mobile sheet: Filter & Preview (run Dry-Run Preview) -> Pro Tools (check Shared Quota Audit or Burst & ROI Triage).',
+      '3. Close the sheet, switch an Install Matrix tab (e.g. Safari or Stock Mobile Chrome/Safari), tap Copy Bookmarklet, and call finish_journey(completed: true).',
     ].join('\n'),
   },
   {

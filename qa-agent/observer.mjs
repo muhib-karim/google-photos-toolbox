@@ -420,6 +420,7 @@ export async function captureObservation(page, options = {}) {
           url: location.href,
           title: document.title,
           viewport: { width: window.innerWidth, height: window.innerHeight },
+          scrollY: Math.round(window.scrollY || 0),
           hasShadowHost: Boolean(shadowHost),
           isDrawerOpen,
           activeTab,

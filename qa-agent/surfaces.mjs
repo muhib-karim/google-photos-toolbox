@@ -176,6 +176,15 @@ export async function setupMockPhotosEnvironment(target, { repoRoot, distDir, in
 </html>`;
   };
 
+  // Bounce any signed-out Google Photos redirect (e.g. chrome.tabs.create racing CDP attach) back to mocked origin
+  await target.route('https://www.google.com/photos/**', async (route) => {
+    await route.fulfill({
+      status: 302,
+      headers: { Location: 'https://photos.google.com/' },
+      body: '',
+    });
+  });
+
   // Register general page route FIRST so specific batchexecute route registered AFTER takes priority in Playwright
   await target.route('https://photos.google.com/**', async (route) => {
     const reqUrl = route.request().url();
