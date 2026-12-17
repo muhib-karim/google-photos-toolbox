@@ -178,9 +178,22 @@ export async function setupMockPhotosEnvironment(target, { repoRoot, distDir, in
 
   // Bounce any signed-out Google Photos redirect (e.g. chrome.tabs.create racing CDP attach) back to mocked origin
   await target.route('https://www.google.com/photos/**', async (route) => {
+    const req = route.request();
+    if (req.resourceType() === 'document') {
+      await route.fulfill({
+        status: 302,
+        headers: { Location: 'https://photos.google.com/' },
+        body: '',
+      });
+      return;
+    }
+    const isCss = req.resourceType() === 'stylesheet' || req.url().endsWith('.css');
     await route.fulfill({
-      status: 302,
-      headers: { Location: 'https://photos.google.com/' },
+      status: 200,
+      headers: {
+        'Content-Type': isCss ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+      },
       body: '',
     });
   });

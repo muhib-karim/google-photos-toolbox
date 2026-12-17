@@ -84,6 +84,17 @@ function isPositiveOrNoiseAgentIssue(item) {
   return positiveState || harnessOrOffOriginNoise;
 }
 
+function isUncorroboratedOllamaAgentIssue(item, personaMap) {
+  if (!item || item.source !== 'agent' || item.fromGiveUp) return false;
+  const p = personaMap.get(item.personaId);
+  return Boolean(
+    p?.llmProvider === 'ollama' &&
+    !p?.visionSupported &&
+    !hasPersonaTelemetryFailure(p) &&
+    !hasUnexpectedRuntimeError(p),
+  );
+}
+
 function personaHasRealFailure(persona) {
   return Boolean(
     persona?.gaveUpConfused ||
@@ -351,15 +362,7 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
       continue;
     }
 
-    const p = personaMap.get(item.personaId);
-    if (
-      item.source === 'agent' &&
-      !item.fromGiveUp &&
-      p?.llmProvider === 'ollama' &&
-      !p?.visionSupported &&
-      !hasPersonaTelemetryFailure(p) &&
-      !hasUnexpectedRuntimeError(p)
-    ) {
+    if (isUncorroboratedOllamaAgentIssue(item, personaMap)) {
       separated.push({
         title: item.title,
         original_surface: item.surface || item.personaId || 'unknown',
@@ -476,7 +479,10 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
 
 async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface) {
   const client = new LlmClient();
-  const filteredCandidates = allRawCandidates.filter((c) => !isPositiveOrNoiseAgentIssue(c));
+  const personaMap = new Map((personas || []).map((p) => [p.personaId, p]));
+  const filteredCandidates = allRawCandidates.filter(
+    (c) => !isPositiveOrNoiseAgentIssue(c) && !isUncorroboratedOllamaAgentIssue(c, personaMap),
+  );
   const compactPayload = {
     rawCandidates: filteredCandidates.slice(0, 28).map((c) => ({
       personaId: c.personaId,
@@ -763,17 +769,27 @@ async function main() {
   }
 
   let demotedJudgeHallucinations = false;
-  if (judgeStats?.provider === 'ollama' && det.confirmed_product_bugs.length === 0 && blockers.length === 0 && confirmed.length > 0) {
-    demotedJudgeHallucinations = true;
+  if (judgeStats?.provider === 'ollama' && confirmed.length > 0) {
+    const kept = [];
     for (const item of confirmed) {
-      separated.push({
-        title: item.title || 'Uncorroborated Judge observation',
-        original_surface: (item.surfaces || []).join(', ') || 'ollama-judge',
-        classification: 'minor_warning',
-        reason: 'Uncorroborated local 3B Judge note (all deterministic telemetry, runtime, baseline E2E, and WASM checks clean)',
-      });
+      const backedByDet = det.confirmed_product_bugs.some(
+        (d) =>
+          d.category === item.category ||
+          String(d.title || '').toLowerCase() === String(item.title || '').toLowerCase(),
+      );
+      if (backedByDet) {
+        kept.push(item);
+      } else {
+        demotedJudgeHallucinations = true;
+        separated.push({
+          title: item.title || 'Uncorroborated Judge observation',
+          original_surface: (item.surfaces || []).join(', ') || 'ollama-judge',
+          classification: 'minor_warning',
+          reason: 'Uncorroborated local 3B Judge note (no deterministic telemetry, runtime, give-up, E2E, or WASM failure)',
+        });
+      }
     }
-    confirmed = [];
+    confirmed = kept;
   }
 
   const blockingBugs = confirmed.filter(

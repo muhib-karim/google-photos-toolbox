@@ -122,18 +122,21 @@ async function ensureImmediateOverrides(page, persona) {
   }
 }
 
-function attachPageDiagnostics(page, runtimeErrors) {
+function attachPageDiagnostics(page, runtimeErrors, getScopeOpts = null) {
   if (page.__qaDiagAttached) return;
   page.__qaDiagAttached = true;
+  const inScope = () => !getScopeOpts || isInScopeUrl(page.url(), getScopeOpts());
   page.on('pageerror', (err) => {
+    if (!inScope()) return;
     runtimeErrors.push({ type: 'pageerror', message: err.message, url: page.url(), ts: new Date().toISOString() });
   });
   page.on('console', (msg) => {
-    if (msg.type() === 'error') {
+    if (msg.type() === 'error' && inScope()) {
       runtimeErrors.push({ type: 'console.error', message: msg.text(), url: page.url(), ts: new Date().toISOString() });
     }
   });
   page.on('requestfailed', (req) => {
+    if (!inScope()) return;
     const errText = req.failure()?.errorText || 'failed';
     // Ignore intentional abort during offline or CDN-failure test
     runtimeErrors.push({ type: 'requestfailed', message: `${req.method()} ${req.url()} -> ${errText}`, url: page.url(), ts: new Date().toISOString() });
@@ -602,10 +605,10 @@ async function main() {
 
     let page = context.pages()[0] || (await context.newPage());
     await applyPersonaEnvToPage(page, persona);
-    attachPageDiagnostics(page, runtimeErrors);
+    attachPageDiagnostics(page, runtimeErrors, getScopeOpts);
 
     context.on('page', (newPage) => {
-      attachPageDiagnostics(newPage, runtimeErrors);
+      attachPageDiagnostics(newPage, runtimeErrors, getScopeOpts);
       const setupPromise = (async () => {
         try {
           await applyPersonaEnvToPage(newPage, persona);
