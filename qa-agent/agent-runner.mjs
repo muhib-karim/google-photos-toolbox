@@ -84,11 +84,11 @@ function buildSystemPrompt(persona) {
     '    {"type":"fill","ref":"e1","text":"value"}',
     '    {"type":"select","ref":"e1","value":"optionValueOrLabel"}',
     '    {"type":"check","ref":"e1","checked":true}',
-    '    {"type":"press_key","key":"Tab|Shift+Tab|Enter|Space|Escape|ArrowRight|ArrowLeft"}',
-    '    {"type":"scroll","direction":"down|up","target":"page|drawer"}',
+    '    {"type":"press_key","key":"Tab"}  // key: Tab, Shift+Tab, Enter, Space, Escape, ArrowRight, or ArrowLeft',
+    '    {"type":"scroll","direction":"down","target":"page"}  // direction: down or up; target: page or drawer',
     '    {"type":"navigate","url":"/privacy.html"}',
     '    {"type":"go_back"} | {"type":"go_forward"} | {"type":"reload"}',
-    '    {"type":"set_offline","offline":true|false}',
+    '    {"type":"set_offline","offline":true}  // true or false',
     ...(specialActions.length ? specialActions.map((s) => `    ${s}`) : []),
     '    {"type":"finish_journey","completed":true,"summary":"...","key_observations":["..."]}',
     '    {"type":"give_up_confused","reason":"...","step_stuck_on":"..."}',
@@ -328,15 +328,18 @@ async function executeBrowserAction({
   }
 
   if (type === 'press_key') {
-    const key = String(action.key || 'Tab');
+    const rawKey = String(action.key || 'Tab').split('|')[0].trim() || 'Tab';
+    const key = rawKey.toLowerCase() === 'space' ? ' ' : rawKey;
     await page.keyboard.press(key);
     await page.waitForTimeout(250);
     return `Pressed key ${key}`;
   }
 
   if (type === 'scroll') {
-    const dir = action.direction === 'up' ? -500 : 500;
-    if (action.target === 'drawer') {
+    const dirStr = String(action.direction || 'down').split('|')[0].trim().toLowerCase();
+    const targetStr = String(action.target || 'page').split('|')[0].trim().toLowerCase();
+    const dir = dirStr === 'up' ? -500 : 500;
+    if (targetStr === 'drawer') {
       await page.evaluate((delta) => {
         const scroller = document.getElementById('gptb-host')?.shadowRoot?.querySelector('.gptb-scroll-area');
         if (scroller) scroller.scrollTop += delta;
@@ -345,7 +348,7 @@ async function executeBrowserAction({
       await page.evaluate((delta) => window.scrollBy(0, delta), dir);
     }
     await page.waitForTimeout(200);
-    return `Scrolled ${action.target || 'page'} ${action.direction || 'down'}`;
+    return `Scrolled ${targetStr} ${dirStr === 'up' ? 'up' : 'down'}`;
   }
 
   if (type === 'navigate') {
@@ -812,6 +815,12 @@ async function main() {
       }
 
       if (act.type === 'give_up_confused') {
+        if (step < minSteps && result.successfulActions < 2) {
+          outcome = `Premature give_up_confused ignored (step ${step}/${effectiveMaxSteps}, ActionsDone=${result.successfulActions}): try interacting with visible controls (e.g. e1) before giving up.`;
+          history.push({ step, actionSummary, outcome });
+          fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome: 'premature_give_up_ignored' })}\n`);
+          continue;
+        }
         result.journeyCompleted = false;
         result.gaveUpConfused = true;
         result.giveUpDetail = { reason: String(act.reason || 'Agent stuck'), stepStuckOn: String(act.step_stuck_on || '') };
