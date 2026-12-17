@@ -192,7 +192,7 @@ jobs:
     name: Agent Persona (${{ matrix.id }})
     needs: build-artifacts
     if: ${{ always() && needs.build-artifacts.result == 'success' }}
-    timeout-minutes: 18
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -230,7 +230,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ollama/models
-          key: ollama-${{ runner.os }}-qwen2.5-3b-v1
+          key: ollama-${{ runner.os }}-${{ runner.os == 'macOS' && 'qwen2.5-1.5b' || 'qwen2.5-3b' }}-v1
 
       - name: Start Cloud-Runner Ollama (when no BYOK LLM secret is set)
         env:
@@ -243,12 +243,14 @@ jobs:
             echo "BYOK LLM secret detected; skipping cloud-runner Ollama."
             exit 0
           fi
+          MODEL="qwen2.5:3b"
           if [ "${{ runner.os }}" = "Linux" ]; then
             curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://ollama.com/install.sh -o /tmp/ollama-install.sh
             sh /tmp/ollama-install.sh
             sudo systemctl stop ollama 2>/dev/null || true
           elif [ "${{ runner.os }}" = "macOS" ]; then
             brew install ollama
+            MODEL="qwen2.5:1.5b"
           else
             echo "Ollama fallback not configured on Windows runner; requires BYOK secret."
             exit 0
@@ -265,12 +267,12 @@ jobs:
             sleep 1
           done
           for attempt in 1 2 3; do
-            if ollama pull qwen2.5:3b; then break; fi
+            if ollama pull "$MODEL"; then break; fi
             echo "ollama pull attempt ${attempt} failed; retrying..."
             sleep 3
           done
           echo "OLLAMA_BASE_URL=http://127.0.0.1:11434/v1" >> "$GITHUB_ENV"
-          echo "OLLAMA_MODEL=qwen2.5:3b" >> "$GITHUB_ENV"
+          echo "OLLAMA_MODEL=${MODEL}" >> "$GITHUB_ENV"
 
       - name: Run autonomous end-user persona agent
         id: run_persona
@@ -289,7 +291,7 @@ jobs:
             --persona=${{ matrix.id }} \
             --out-dir=qa-agent/artifacts/${{ matrix.id }}
 
-      - name: Upload persona evidence (screenshots, video, trace, logs)
+      - name: Upload persona evidence (screenshots, video, telemetry, logs)
         if: always()
         uses: actions/upload-artifact@v4
         with:

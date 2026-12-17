@@ -203,6 +203,29 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
     });
   }
 
+  const reducedMotionFails = personas.filter((p) => p.telemetrySummary?.reducedMotionViolated);
+  if (reducedMotionFails.length > 0) {
+    findings.push({
+      title: 'Reduced-motion CSS protection exists on Showcase & Popups but is missing inside Shadow DOM UI',
+      severity: 'medium',
+      working_surfaces: ['docs/index.html (@media prefers-reduced-motion)', 'extension popups (static CSS)'],
+      failing_surfaces: reducedMotionFails.map((p) => `${p.personaId} (${p.surface}/${p.browser})`),
+      evidence: 'Shadow DOM src/ui/styles.ts omits @media (prefers-reduced-motion: reduce), leaving active CSS transitions when reduce is enabled',
+    });
+  }
+
+  const desktopCleanTouch = personas.filter((p) => p.viewport?.width > 450 && (p.telemetrySummary?.undersizedTouchCountMax ?? 0) === 0);
+  const mobileSmallTouch = personas.filter((p) => p.viewport?.width <= 450 && (p.telemetrySummary?.undersizedTouchCountMax ?? 0) >= 3);
+  if (desktopCleanTouch.length > 0 && mobileSmallTouch.length > 0) {
+    findings.push({
+      title: 'Mobile touch ergonomics degrade compared to desktop (<40px tap targets on Showcase)',
+      severity: 'medium',
+      working_surfaces: desktopCleanTouch.map((p) => `${p.personaId} (${p.viewport.width}x${p.viewport.height})`),
+      failing_surfaces: mobileSmallTouch.map((p) => `${p.personaId} (${p.viewport.width}x${p.viewport.height}: ${p.telemetrySummary.undersizedTouchCountMax} controls <40px)`),
+      evidence: `Undersized mobile touch targets measured on ${mobileSmallTouch.map((p) => p.browser).join(', ')}`,
+    });
+  }
+
   // Compare Baseline Playwright engines vs Autonomous Persona journeys
   const passedBaselineBrowsers = baselineE2E.filter((b) => b.passed).map((b) => `${b.browser}/${b.os}`);
   const failedPersonas = personas.filter((p) => p.journeyCompleted === false || p.rawIssues.some((i) => i.severity === 'critical' || i.severity === 'high'));
@@ -348,6 +371,15 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
 async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface) {
   const client = new LlmClient();
   const compactPayload = {
+    rawCandidates: allRawCandidates.slice(0, 28).map((c) => ({
+      personaId: c.personaId,
+      surface: c.surface,
+      browser: c.browser,
+      severity: c.severity,
+      category: c.category,
+      title: c.title,
+      actual: String(c.actual || '').slice(0, 160),
+    })),
     personas: personas.map((p) => ({
       personaId: p.personaId,
       surface: p.surface,
@@ -365,10 +397,10 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
       telemetrySummary: p.telemetrySummary,
       runtimeErrorCount: (p.runtimeErrors || []).length,
     })),
-    rawCandidates: allRawCandidates.slice(0, 35),
     e2eExplore: e2eExplore
       ? {
           ended: e2eExplore.ended,
+          credentialGap: Boolean(e2eExplore.credentialGap),
           providerLimitHit: e2eExplore.providerLimitHit,
           findings: (e2eExplore.findings || []).slice(0, 10),
         }
@@ -511,7 +543,7 @@ function buildMarkdownReport(summary) {
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
     : null;
   if (runUrl) {
-    lines.push('', `> Evidence artifacts (screenshots, WebM videos, Playwright traces, JSONL action logs, and full triaged JSON): [View Workflow Run](${runUrl})`);
+    lines.push('', `> Evidence artifacts (screenshots, WebM videos, JSONL action logs, UX telemetry JSON, and full triaged JSON): [View Workflow Run](${runUrl})`);
   }
 
   return `${lines.join('\n')}\n`;
@@ -609,6 +641,14 @@ async function main() {
     }
   }
   const separated = Array.isArray(triage?.separated_warnings_and_false_positives) ? triage.separated_warnings_and_false_positives : det.separated_warnings_and_false_positives;
+  for (const envItem of det.separated_warnings_and_false_positives) {
+    if (
+      envItem.classification === 'environment_limitation' &&
+      !separated.some((s) => String(s.title || '').toLowerCase() === String(envItem.title || '').toLowerCase())
+    ) {
+      separated.push(envItem);
+    }
+  }
 
   const blockingBugs = confirmed.filter(
     (b) => b.confidence === 'high' || b.severity === 'critical' || b.severity === 'high',
@@ -619,13 +659,28 @@ async function main() {
     blockingBugs.length === 0 &&
     crossSurfaceInconsistencies.length === 0;
 
+  const highConfDetCount = det.confirmed_product_bugs.filter((b) => b.confidence === 'high').length;
+  const llmDroppedMustHaves =
+    !Array.isArray(triage?.confirmed_product_bugs) ||
+    triage.confirmed_product_bugs.length < highConfDetCount;
+  const completedCount = personas.filter((p) => p.journeyCompleted).length;
+  const passedBaselineCount = baselineE2E.filter((b) => b.passed).length;
+  const rawExecSummary = String(triage?.executive_summary || '').trim();
+  const contradictoryExecSummary =
+    !rawExecSummary ||
+    llmDroppedMustHaves ||
+    (confirmed.length > 0 && /no (?:observed )?(?:evidence of )?(?:product )?bugs/i.test(rawExecSummary));
+  const executiveSummary = contradictoryExecSummary
+    ? `Cloud End-User Agent QA triaged ${confirmed.length} confirmed product/UX bug(s) (${blockingBugs.length} blocking) and ${crossSurfaceInconsistencies.length} cross-surface parity finding(s) across ${personas.length} autonomous persona run(s) (${completedCount}/${personas.length} completed), while ${passedBaselineCount}/${baselineE2E.length} baseline Playwright E2E suites and Rust/WASM parity passed.`
+    : rawExecSummary;
+
   const summary = {
     generatedAt: new Date().toISOString(),
     gatePassed,
     judgeMode,
     judgeModel,
     judgeStats,
-    executiveSummary: triage?.executive_summary || det.executive_summary,
+    executiveSummary,
     blockingBugCount: blockingBugs.length,
     blockers,
     confirmedProductBugs: confirmed,

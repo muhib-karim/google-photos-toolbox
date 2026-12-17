@@ -62,6 +62,7 @@ function buildSystemPrompt(persona) {
     '- Report EVERY concrete bug you observe in "issues_noticed" with exact repro steps. Only report actual observed issues (do NOT speculate).',
     '- If you get genuinely stuck and cannot figure out how to complete a flow as a user, call action {"type":"give_up_confused","reason":"...","step_stuck_on":"..."}.',
     '- When all requested journeys are complete, call {"type":"finish_journey","completed":true,"summary":"...","key_observations":["..."]}.',
+    '- NEVER click a control already marked SELECTED or DISABLED, and NEVER click the same ref twice in a row. When DrawerOpen=true, interact with controls inside the drawer (marked "sh"), then close it or call finish_journey once goals are tested.',
     '',
     'Respond with ONE JSON object matching this schema:',
     '{',
@@ -83,7 +84,7 @@ function buildSystemPrompt(persona) {
     '    {"type":"check","ref":"e1","checked":true}',
     '    {"type":"press_key","key":"Tab|Shift+Tab|Enter|Space|Escape|ArrowRight|ArrowLeft"}',
     '    {"type":"scroll","direction":"down|up","target":"page|drawer"}',
-    '    {"type":"navigate","url":"/privacy.html or #install or https://photos.google.com/lockedfolder"}',
+    '    {"type":"navigate","url":"/privacy.html"}',
     '    {"type":"go_back"} | {"type":"go_forward"} | {"type":"reload"}',
     '    {"type":"set_offline","offline":true|false}',
     ...(specialActions.length ? specialActions.map((s) => `    ${s}`) : []),
@@ -147,6 +148,7 @@ async function executeBrowserAction({
   fixtures,
   setUserscriptAutoInject,
   switchActivePage,
+  realLabel = '',
 }) {
   const type = String(action?.type || '').trim();
   const locatorForRef = (ref) => page.locator(`[data-qa-ref="${ref}"]`).first();
@@ -156,14 +158,13 @@ async function executeBrowserAction({
     await loc.waitFor({ state: 'visible', timeout: 5000 });
     await loc.scrollIntoViewIfNeeded().catch(() => {});
     if (persona.keyboardOnly) {
-      await loc.focus({ timeout: 3000 });
-      await page.keyboard.press('Enter');
+      await loc.press('Enter', { timeout: 4000 });
       await page.waitForTimeout(300);
-      return `Keyboard-activated ${action.ref} (${action.label || ''})`;
+      return `Keyboard-activated ${action.ref} (${realLabel || action.label || ''})`;
     }
     await loc.click({ timeout: 5000 });
     await new Promise((r) => setTimeout(r, 450));
-    return `Clicked ${action.ref} (${action.label || ''})`;
+    return `Clicked ${action.ref} (${realLabel || action.label || ''})`;
   }
 
   if (type === 'fill') {
@@ -405,13 +406,18 @@ async function main() {
     }
 
     const engine = persona.browser === 'firefox' ? firefox : persona.browser === 'webkit' ? webkit : chromium;
+    const vidScale = Math.min(1, 720 / persona.viewport.width);
+    const vidSize = {
+      width: Math.round(persona.viewport.width * vidScale),
+      height: Math.round(persona.viewport.height * vidScale),
+    };
     const contextOpts = {
       viewport: persona.viewport,
       hasTouch: persona.hasTouch,
       locale: persona.locale,
       colorScheme: persona.colorScheme,
       reducedMotion: persona.reducedMotion,
-      recordVideo: { dir: videoDir, size: persona.viewport },
+      recordVideo: { dir: videoDir, size: vidSize },
     };
     if (persona.isMobile && persona.browser !== 'firefox') {
       contextOpts.isMobile = true;
@@ -579,7 +585,7 @@ async function main() {
         systemPrompt,
         userText: promptText,
         imageBase64Jpeg: llm.config.supportsVision ? obs.screenshotBase64 : null,
-        maxTokens: 850,
+        maxTokens: isOllama ? 380 : 850,
         temperature: 0.2,
       });
 
@@ -651,6 +657,7 @@ async function main() {
           fixtures,
           setUserscriptAutoInject: (v) => { userscriptAutoInject = v; },
           switchActivePage: (p) => { page = p; },
+          realLabel,
         });
       } catch (execErr) {
         outcome = `ERROR: ${execErr.message}`;
@@ -658,9 +665,14 @@ async function main() {
 
       const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.banners.join('|')}`;
       const curActSig = `${act.type}:${act.ref || act.key || ''}`;
-      if (curActSig === lastActionSig && curStateSig === lastStateSig) {
+      if ((curActSig === lastActionSig && curStateSig === lastStateSig) || realCtrl?.selected || realCtrl?.disabled) {
         repeatCount += 1;
-        outcome += ` (NOTE: repeating ${curActSig} did NOT change state! Pick a DIFFERENT control, Close/Escape the drawer, or call finish_journey if done.)`;
+        const altControls = obs.dom.controls
+          .filter((c) => c.ref !== act.ref && !c.selected && !c.disabled)
+          .slice(0, 6)
+          .map((c) => `${c.ref}="${c.name}"`)
+          .join(', ');
+        outcome += ` (NOTE: ${curActSig} did NOT change state! Try an unused control instead: ${altControls || 'Close/Escape or finish_journey'}.)`;
       } else {
         repeatCount = 0;
       }
