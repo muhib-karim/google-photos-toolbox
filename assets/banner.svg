@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Google Photos Toolbox Banner">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0f1c2e"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="18%" cy="35%" r="45%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGreen" cx="85%" cy="75%" r="42%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#334155" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="340" rx="22" fill="url(#cardBg)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#grid)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glowBlue)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glowGreen)"/>
+  <rect x="1.5" y="1.5" width="1197" height="337" rx="21" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Embedded Logo Mark -->
+  <g transform="translate(68, 86) scale(1.3)">
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="#0f172a" stroke="#334155" stroke-width="2.5"/>
+    <ellipse cx="64" cy="37" rx="19" ry="22" fill="#3b82f6"/>
+    <ellipse cx="91" cy="64" rx="22" ry="19" fill="#10b981"/>
+    <ellipse cx="64" cy="91" rx="19" ry="22" fill="#f59e0b"/>
+    <ellipse cx="37" cy="64" rx="22" ry="19" fill="#f43f5e"/>
+    <circle cx="64" cy="64" r="19" fill="#0f172a"/>
+    <circle cx="64" cy="64" r="14.5" fill="none" stroke="#f8fafc" stroke-width="3.2"/>
+    <path d="M66.5 53.5 L57.5 65.5 H64 L61.5 74.5 L70.5 62.5 H64 Z" fill="#f8fafc"/>
+  </g>
+
+  <!-- Typography -->
+  <text x="278" y="138" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.2">Google Photos Toolbox</text>
+  <text x="280" y="182" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="22" font-weight="400">Ultra-fast local indexer, bulk organizer, MIH deduplicator &amp; date restorer</text>
+  <text x="280" y="212" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="18" font-weight="500">100% client-side · Zero dependencies · Desktop &amp; Mobile browsers</text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(280, 242)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="194" height="36" rx="18" fill="#172554" stroke="#3b82f6" stroke-opacity="0.5"/>
+    <text x="97" y="23" text-anchor="middle" fill="#93c5fd">50k Local Filter &lt;10ms</text>
+
+    <rect x="210" y="0" width="206" height="36" rx="18" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
+    <text x="313" y="23" text-anchor="middle" fill="#6ee7b7">20x RPC Multiplexing</text>
+
+    <rect x="432" y="0" width="186" height="36" rx="18" fill="#451a03" stroke="#f59e0b" stroke-opacity="0.5"/>
+    <text x="525" y="23" text-anchor="middle" fill="#fcd34d">MIH Visual Dedup</text>
+
+    <rect x="634" y="0" width="214" height="36" rx="18" fill="#3b0764" stroke="#a855f7" stroke-opacity="0.5"/>
+    <text x="741" y="23" text-anchor="middle" fill="#e9d5ff">Desktop + Android + iOS</text>
+  </g>
+</svg>

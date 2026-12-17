@@ -1,0 +1,1730 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Google Photos Toolbox v3.0: Columnar Bitset Indexer, 7 Pro Engines &amp; 500k Sandbox</title>
+    <meta name="description" content="100% client-side, zero-dependency Google Photos bulk organizer, Columnar Bitset &amp; Chunked IDB v2 indexer, Transferable Web Worker deduplicator, Multi-Account Diff, Burst/ROI Triage, Playbooks, Immich bridge, and Takeout reconciler." />
+    <meta name="theme-color" content="#0c0e14" />
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <style>
+      @font-face {
+        font-family: 'Plus Jakarta Sans';
+        font-style: normal;
+        font-weight: 400 800;
+        font-display: swap;
+        src: url('./assets/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'JetBrains Mono';
+        font-style: normal;
+        font-weight: 400 600;
+        font-display: swap;
+        src: url('./assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+      }
+
+      :root {
+        color-scheme: dark;
+        --bg: #0c0e14;
+        --bg-recessed: #080a0f;
+        --surface: #111520;
+        --surface-2: #161c2b;
+        --surface-3: #1e2639;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --text: #f5f7fb;
+        --text-secondary: #c4ccdc;
+        --muted: #9aa6bc;
+        --accent: #2563eb;
+        --accent-hover: #1d4ed8;
+        --accent-text: #7cb3ff;
+        --accent-soft: rgba(37, 99, 235, 0.16);
+        --cta-bg: #f5f7fb;
+        --cta-hover: #dce5f5;
+        --cta-text: #0c0e14;
+        --success: #34d399;
+        --warn: #fbbf24;
+        --rose: #fb7185;
+        --spectrum: linear-gradient(90deg, #60a5fa 0%, #34d399 35%, #fbbf24 70%, #fb7185 100%);
+        --sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --text-heading: clamp(1.5rem, 2.8vw, 2.25rem);
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+        --radius: 12px;
+        --radius-sm: 8px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      *, *::before, *::after { box-sizing: border-box; }
+      html {
+        scroll-behavior: smooth;
+        overflow-x: clip;
+        scrollbar-color: var(--surface-3) var(--bg);
+      }
+      body {
+        position: relative;
+        margin: 0;
+        background-color: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: var(--text-body);
+        line-height: 1.6;
+        overflow-x: clip;
+        -webkit-font-smoothing: antialiased;
+      }
+      body::before {
+        content: "";
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline: 0;
+        height: 880px;
+        pointer-events: none;
+        z-index: 0;
+        background-image:
+          linear-gradient(to bottom, transparent 68%, var(--bg) 100%),
+          radial-gradient(ellipse 68% 52% at 50% -4%, rgba(37, 99, 235, 0.22), transparent 68%),
+          radial-gradient(ellipse 46% 38% at 84% 14%, rgba(52, 211, 153, 0.10), transparent 66%),
+          radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+        background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px;
+      }
+      main, footer { position: relative; z-index: 1; }
+
+      a { color: var(--accent-text); text-decoration: none; }
+      a:hover { text-decoration: underline; text-underline-offset: 3px; }
+      :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 4px; }
+      code, pre { font-family: var(--mono); }
+
+      .num { font-variant-numeric: tabular-nums; }
+      .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+      .container {
+        width: 100%;
+        max-width: 1120px;
+        margin-inline: auto;
+        padding-inline: 24px;
+        min-width: 0;
+      }
+      main > section,
+      .hero-stage,
+      .panel,
+      .bench-switcher-head,
+      .tabs,
+      .gallery-grid > *,
+      .gallery-mobile-row > *,
+      .feature-grid > *,
+      .install-grid > * {
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      /* Optical canvas backdrop handled via body::before bleeding to y = 0 */
+
+      /* Borderless header at y = 0 with crisp surface separation once scrolled */
+      .nav {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background-color: transparent;
+        border-bottom: 1px solid transparent;
+        transition: background-color 180ms var(--ease), border-color 180ms var(--ease);
+      }
+      .nav.is-scrolled {
+        background-color: rgba(12, 14, 20, 0.92);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom-color: var(--border);
+      }
+      .nav-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-height: 68px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--text);
+        font-weight: 700;
+        font-size: clamp(16px, 1.0625rem, 19px);
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        min-width: 0;
+        flex-shrink: 0;
+      }
+      .brand:hover { text-decoration: none; }
+      .brand img {
+        width: 34px;
+        height: 34px;
+        display: block;
+        border-radius: 9px;
+        flex-shrink: 0;
+      }
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: clamp(14px, 0.875rem, 15.5px);
+      }
+      .nav-links a {
+        color: var(--muted);
+        font-weight: 500;
+        white-space: nowrap;
+        transition: color 160ms var(--ease);
+      }
+      .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 10px 18px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        font-family: inherit;
+        font-size: var(--text-body);
+        font-weight: 600;
+        line-height: 1.25;
+        cursor: pointer;
+        text-decoration: none;
+        transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease), transform 140ms var(--ease);
+      }
+      .btn:hover { text-decoration: none; }
+      .btn:active { transform: scale(0.985); }
+      .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+      .btn-hero {
+        background-color: var(--cta-bg);
+        color: var(--cta-text);
+        border-color: var(--cta-bg);
+        min-height: 48px;
+        padding-inline: 24px;
+      }
+      .btn-hero:hover:not(:disabled) {
+        background-color: var(--cta-hover);
+        border-color: var(--cta-hover);
+        color: var(--cta-text);
+      }
+      .btn-primary {
+        background-color: var(--accent);
+        color: #ffffff;
+        border-color: var(--accent);
+      }
+      .btn-primary:hover:not(:disabled) {
+        background-color: var(--accent-hover);
+        border-color: var(--accent-hover);
+        color: #ffffff;
+      }
+      .btn-secondary {
+        background-color: var(--surface-2);
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+      .btn-secondary:hover:not(:disabled) {
+        background-color: var(--surface-3);
+        border-color: rgba(255, 255, 255, 0.28);
+      }
+      .btn-ghost {
+        background-color: var(--surface);
+        color: var(--text-secondary);
+        border-color: var(--border);
+      }
+      .btn-ghost:hover:not(:disabled) {
+        background-color: var(--surface-2);
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+      .btn-sm {
+        min-height: 40px;
+        padding: 8px 14px;
+        font-size: clamp(13.5px, 0.875rem, 15.5px);
+      }
+      #nav-launch-btn {
+        font-size: clamp(13.5px, 0.875rem, 15.5px);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      /* Centered Monumental Hero + Wide Interactive Stage */
+      .hero {
+        padding-block: 44px 56px;
+      }
+      .hero-intro {
+        text-align: center;
+        max-width: 860px;
+        margin-inline: auto;
+      }
+      h1 {
+        margin: 0 0 18px;
+        font-size: clamp(2.125rem, 5vw, 4.125rem);
+        line-height: 1.04;
+        letter-spacing: -0.035em;
+        font-weight: 800;
+        color: var(--text);
+        text-wrap: balance;
+        overflow-wrap: break-word;
+      }
+      .hero-sub {
+        margin: 0 auto 26px;
+        max-width: 56ch;
+        font-size: var(--text-body);
+        color: var(--text-secondary);
+        line-height: 1.65;
+      }
+      .hero-cta-wrap {
+        display: flex;
+        justify-content: center;
+        margin-bottom: 34px;
+      }
+
+      .hero-stage {
+        position: relative;
+        background-color: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .hero-stage::before {
+        content: "";
+        display: block;
+        height: 2px;
+        width: 100%;
+        background-image: var(--spectrum);
+      }
+      .stage-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 16px;
+        padding: 12px 18px;
+        background-color: var(--surface-2);
+        border-bottom: 1px solid var(--border);
+      }
+      .stage-status-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1 1 280px;
+      }
+      .stage-status-wrap img {
+        width: 22px;
+        height: 22px;
+        display: block;
+        border-radius: 5px;
+        flex-shrink: 0;
+      }
+      .stage-status {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+      }
+      .stage-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .stage-frame {
+        background-color: var(--bg-recessed);
+        aspect-ratio: 16 / 10;
+        overflow: hidden;
+      }
+      .stage-frame img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        display: block;
+      }
+      .stage-metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        border-top: 1px solid var(--border);
+        background-color: var(--surface);
+      }
+      .stage-metric {
+        padding: 16px 18px;
+        border-inline-end: 1px solid var(--border);
+        background-color: var(--surface);
+      }
+      .stage-metric:last-child { border-inline-end: 0; }
+      .stat-val {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 1.375rem;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        line-height: 1.25;
+      }
+      .stat-val.accent { color: var(--accent-text); }
+      .stat-val.ok { color: var(--success); }
+      .stat-val.warn { color: var(--warn); }
+      .stat-label {
+        margin-top: 4px;
+        font-size: var(--text-sm);
+        color: var(--muted);
+      }
+
+      /* Sections */
+      .section {
+        padding-block: 64px;
+        border-top: 1px solid var(--border);
+        scroll-margin-top: 84px;
+      }
+      .section-head {
+        margin-bottom: 28px;
+        max-width: 65ch;
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: var(--text-heading);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+        color: var(--text);
+        overflow-wrap: break-word;
+      }
+      .section-desc {
+        margin: 0;
+        color: var(--muted);
+        font-size: var(--text-body);
+        line-height: 1.6;
+      }
+      .section-desc code,
+      .prose-code {
+        font-size: var(--text-sm);
+        background-color: var(--surface-2);
+        border: 1px solid var(--border);
+        padding: 1px 6px;
+        border-radius: 5px;
+        color: var(--text);
+      }
+
+      .panel {
+        background-color: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 24px;
+      }
+
+      /* Live Browser Benchmark */
+      .bench-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 20px;
+        margin-bottom: 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .bench-controls-title {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--text);
+        margin-bottom: 2px;
+      }
+      .muted-sm { color: var(--muted); font-size: var(--text-sm); }
+      .bench-results-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        background-color: var(--bg-recessed);
+      }
+      .bench-metric {
+        background-color: var(--bg-recessed);
+        padding: 18px 20px;
+        border-inline-end: 1px solid var(--border);
+      }
+      .bench-metric:last-child { border-inline-end: 0; }
+      .bench-metric-title {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .bench-metric-big {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: var(--text-heading);
+        font-weight: 600;
+        color: var(--success);
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+      }
+      .bench-metric-sub {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+        margin-top: 8px;
+        overflow-wrap: anywhere;
+      }
+
+      /* Connected Segmented Tabs */
+      .bench-switcher-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+      .tabs {
+        display: inline-flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        max-width: 100%;
+        gap: 4px;
+        padding: 4px;
+        background-color: var(--bg-recessed);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        scrollbar-width: none;
+      }
+      .tabs::-webkit-scrollbar { display: none; }
+      .tab-btn {
+        flex: 0 0 auto;
+        min-height: 40px;
+        padding: 8px 14px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background-color: var(--bg-recessed);
+        color: var(--muted);
+        font-family: inherit;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 160ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease);
+      }
+      .tab-btn:hover { color: var(--text); background-color: var(--surface-2); }
+      .tab-btn[aria-selected="true"] {
+        color: var(--text);
+        background-color: var(--surface-3);
+        border-color: var(--border-strong);
+      }
+      .bench-env-note {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: var(--text-sm);
+        color: var(--muted);
+      }
+      .bench-panel, .tab-panel { display: none; }
+      .bench-panel.active, .tab-panel.active { display: block; }
+
+      /* Benchmark Bars & Tables */
+      .bar-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+      .bar-item {
+        background-color: var(--bg-recessed);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 16px;
+      }
+      .bar-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        margin-bottom: 12px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--text);
+      }
+      .speedup-readout {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--success);
+      }
+      .bar-row {
+        display: grid;
+        grid-template-columns: 112px 1fr 112px;
+        align-items: center;
+        gap: 10px;
+        font-size: var(--text-sm);
+        color: var(--muted);
+        margin-block: 7px;
+      }
+      .bar-track {
+        height: 8px;
+        border-radius: 3px;
+        background-color: var(--surface-2);
+        overflow: hidden;
+      }
+      .bar-fill { height: 100%; border-radius: 3px; }
+      .bar-fill.legacy { background-color: #4b5563; }
+      .bar-fill.gptb {
+        background-color: var(--accent);
+        background-image: linear-gradient(90deg, #3b82f6, #34d399);
+      }
+      .bar-val {
+        text-align: end;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-recessed);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--text-sm);
+        font-variant-numeric: tabular-nums;
+      }
+      th, td {
+        text-align: start;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      th {
+        background-color: var(--surface-2);
+        color: var(--text-secondary);
+        font-weight: 600;
+      }
+      td { color: var(--text-secondary); }
+      td strong { color: var(--text); }
+      td code {
+        font-size: var(--text-sm);
+        color: var(--text);
+        background-color: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+      #benchmarks td:nth-child(2),
+      #benchmarks td:nth-child(3),
+      #bench-panel-wasm td:nth-child(4) {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      tr:last-child td { border-bottom: 0; }
+
+      .callout {
+        margin-top: 18px;
+        padding: 16px 18px;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-recessed);
+        border: 1px solid var(--border);
+        border-inline-start: 3px solid var(--warn);
+        color: var(--text-secondary);
+        font-size: var(--text-sm);
+      }
+      .callout strong { color: var(--text); }
+
+      /* Gallery: Desktop 2x2 + Mobile 3-Up Device Showcase */
+      .gallery-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .gallery-frame {
+        margin: 0;
+      }
+      .gallery-shot {
+        background-color: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius);
+        overflow: hidden;
+      }
+      .gallery-shot img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .gallery-frame figcaption {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: var(--text-sm);
+        line-height: 1.55;
+      }
+      .gallery-frame figcaption strong {
+        display: block;
+        color: var(--text);
+        font-size: var(--text-body);
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+
+      .gallery-mobile-band {
+        margin-top: 36px;
+        padding-top: 32px;
+        border-top: 1px solid var(--border);
+      }
+      .gallery-mobile-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .mobile-shot-wrap {
+        max-width: 280px;
+        margin-inline: auto;
+        background-color: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 22px;
+        overflow: hidden;
+      }
+      .mobile-shot-wrap img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .gallery-mobile-row figcaption {
+        max-width: 30ch;
+        margin-inline: auto;
+        text-align: center;
+      }
+
+      /* Install Matrix (Open hairline-divided columns inside unified panel) */
+      .install-tabs-wrap {
+        margin-bottom: 22px;
+      }
+      .install-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .install-col {
+        background-color: var(--surface);
+        padding-inline-end: 20px;
+        border-inline-end: 1px solid var(--border);
+        min-width: 0;
+      }
+      .install-col:last-child {
+        padding-inline-end: 0;
+        border-inline-end: 0;
+      }
+      .install-col h3 {
+        margin: 0 0 8px;
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--text);
+      }
+      .install-col p {
+        margin: 0 0 12px;
+        color: var(--muted);
+        font-size: var(--text-body);
+        max-width: 60ch;
+      }
+      .install-col ol {
+        margin: 12px 0 18px;
+        padding-inline-start: 20px;
+        color: var(--text-secondary);
+        font-size: var(--text-body);
+        max-width: 60ch;
+      }
+      .install-col li { margin-bottom: 8px; }
+      .install-col code {
+        font-size: var(--text-sm);
+        color: var(--text);
+        background-color: var(--surface-2);
+        border: 1px solid var(--border);
+        padding: 1px 5px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+      .code-box {
+        background-color: var(--bg-recessed);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 12px 14px;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+        overflow-x: auto;
+        white-space: nowrap;
+        margin: 12px 0 16px;
+        max-width: 100%;
+      }
+
+      /* Seven Engines Hairline Matrix (Zero Card-in-Card Boxes) */
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border-top: 1px solid var(--border);
+        border-inline-start: 1px solid var(--border);
+      }
+      .feature-cell {
+        background-color: var(--bg);
+        padding: 24px;
+        border-inline-end: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+      }
+      .feature-icon {
+        width: 22px;
+        height: 22px;
+        color: var(--accent-text);
+        margin-bottom: 14px;
+        display: block;
+      }
+      .feature-cell h3 {
+        margin: 0 0 8px;
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--text);
+      }
+      .feature-cell p {
+        margin: 0;
+        color: var(--muted);
+        font-size: var(--text-body);
+        line-height: 1.6;
+        max-width: 55ch;
+      }
+      .feature-cell code {
+        font-size: var(--text-sm);
+        color: var(--text);
+        background-color: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+
+      /* Safety & Documentation Directory */
+      .safety-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 28px;
+      }
+      .safety-item {
+        background-color: var(--bg);
+        padding: 20px 18px;
+        border-inline-end: 1px solid var(--border);
+      }
+      .safety-item:first-child { padding-inline-start: 0; }
+      .safety-item:last-child { border-inline-end: 0; padding-inline-end: 0; }
+      .safety-item h3 {
+        margin: 0 0 6px;
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--text);
+      }
+      .safety-item p {
+        margin: 0;
+        color: var(--muted);
+        font-size: var(--text-sm);
+        line-height: 1.55;
+      }
+      .safety-item code {
+        font-size: var(--text-sm);
+        color: var(--text);
+        background-color: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+
+      .doc-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 20px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .doc-head h3 {
+        margin: 0 0 4px;
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--text);
+      }
+      .doc-directory {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px 20px;
+      }
+      .doc-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 44px;
+        padding-block: 6px;
+        color: var(--text-secondary);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        border-bottom: 1px solid var(--border);
+        transition: color 160ms var(--ease), border-color 160ms var(--ease);
+      }
+      .doc-link:hover {
+        color: var(--text);
+        border-bottom-color: var(--accent-text);
+        text-decoration: none;
+      }
+      .doc-link span[aria-hidden="true"] { color: var(--accent-text); }
+
+      /* Mobile Preview Bar */
+      .mobile-preview-bar {
+        display: none;
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483646;
+        background-color: var(--surface-2);
+        border: 1px solid var(--accent-text);
+        border-radius: var(--radius-sm);
+        padding: 8px 14px;
+        gap: 12px;
+        align-items: center;
+        font-size: var(--text-sm);
+      }
+      .mobile-preview-bar.visible { display: inline-flex; }
+      .flex-wrap { display: flex; flex-wrap: wrap; gap: 10px; }
+
+      /* Footer */
+      footer {
+        border-top: 1px solid var(--border);
+        padding-block: 36px 88px;
+        background-color: var(--bg);
+        color: var(--muted);
+        font-size: var(--text-sm);
+      }
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 18px 24px;
+      }
+      .footer-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .footer-brand img {
+        width: 28px;
+        height: 28px;
+        display: block;
+        border-radius: 7px;
+      }
+      .footer-brand strong { color: var(--text); font-weight: 600; }
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 16px;
+      }
+      .footer-links a { color: var(--text-secondary); font-weight: 500; }
+      .footer-links a:hover { color: var(--text); }
+      .bmc-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 40px;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        background-color: var(--surface-2);
+        border: 1px solid rgba(251, 191, 36, 0.36);
+        color: var(--warn);
+        font-weight: 600;
+        font-size: var(--text-sm);
+        transition: background-color 160ms var(--ease), border-color 160ms var(--ease);
+      }
+      .bmc-btn:hover {
+        background-color: var(--surface-3);
+        border-color: var(--warn);
+        color: var(--warn);
+        text-decoration: none;
+      }
+      .footer-note {
+        margin-top: 16px;
+        font-size: var(--text-sm);
+        color: var(--muted);
+      }
+
+      @media (max-width: 960px) {
+        .nav-links { display: none; }
+        .stage-metrics,
+        .bench-results-grid,
+        .bar-list,
+        .install-grid,
+        .feature-grid,
+        .safety-grid,
+        .doc-directory,
+        .gallery-grid,
+        .gallery-mobile-row {
+          grid-template-columns: 1fr;
+        }
+        .stage-metric,
+        .bench-metric,
+        .install-col,
+        .safety-item {
+          border-inline-end: 0;
+          padding-inline: 0;
+        }
+        .stage-metric,
+        .bench-metric {
+          padding-inline: 16px;
+          border-bottom: 1px solid var(--border);
+        }
+        .stage-metric:last-child,
+        .bench-metric:last-child { border-bottom: 0; }
+        .install-col {
+          padding-bottom: 20px;
+          border-bottom: 1px solid var(--border);
+        }
+        .install-col:last-child {
+          padding-bottom: 0;
+          border-bottom: 0;
+        }
+        .safety-item {
+          padding-block: 16px;
+          border-bottom: 1px solid var(--border);
+        }
+        .safety-item:last-child { border-bottom: 0; }
+      }
+
+      @media (max-width: 600px) {
+        .container { padding-inline: 16px; }
+        .hero { padding-block: 24px 36px; }
+        h1 { font-size: clamp(1.65rem, 7.6vw, 2.25rem); }
+        .section { padding-block: 44px; }
+        .panel { padding: 16px; }
+        .feature-cell { padding: 18px; }
+        .bar-row { grid-template-columns: 88px 1fr 88px; }
+        .brand { font-size: 15px; gap: 8px; }
+        .brand img { width: 28px; height: 28px; }
+        .stage-bar { padding: 12px 14px; }
+        .stage-actions { width: 100%; }
+        .stage-actions .btn { flex: 1 1 auto; }
+      }
+
+      @media (max-width: 900px), (pointer: coarse), (any-pointer: coarse) {
+        .brand,
+        .btn,
+        .btn-sm,
+        .tab-btn,
+        .doc-link,
+        .bmc-btn,
+        .footer-links a,
+        .footer-brand a,
+        .footer-note a,
+        .feature-cell a,
+        .stage-actions a {
+          min-height: 44px;
+          min-width: 44px;
+          display: inline-flex;
+          align-items: center;
+          max-width: 100%;
+          white-space: normal;
+          text-align: center;
+        }
+        .doc-link {
+          display: flex;
+          text-align: start;
+        }
+        .feature-cell a,
+        .footer-brand a,
+        .footer-note a {
+          justify-content: center;
+          text-align: start;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation: none !important;
+          animation-duration: 0.001ms !important;
+          transition: none !important;
+          transition-duration: 0s !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav" id="site-nav">
+        <div class="container nav-inner">
+          <a class="brand" href="#">
+            <img src="./assets/brand/logo.svg" alt="" width="34" height="34" />
+            <span>Google Photos Toolbox</span>
+          </a>
+          <nav class="nav-links" aria-label="Primary">
+            <a href="#live-benchmark">Live Benchmark</a>
+            <a href="#benchmarks">Benchmarks</a>
+            <a href="#screenshots">Screenshots</a>
+            <a href="#install">Install</a>
+            <a href="#safety">Security</a>
+            <a href="./privacy.html">Privacy Policy</a>
+          </nav>
+          <button id="nav-launch-btn" class="btn btn-primary btn-sm" type="button">Launch 50k Demo</button>
+        </div>
+      </header>
+
+      <div id="mobile-preview-bar" class="mobile-preview-bar" role="status">
+        <span>Mobile Sheet Preview Mode (390px)</span>
+        <button id="exit-mobile-preview-btn" class="btn btn-secondary btn-sm" type="button">Switch to Desktop</button>
+      </div>
+
+      <main>
+        <section class="hero">
+          <div class="container">
+            <div class="hero-intro">
+              <h1>Organize 500,000 photos in milliseconds</h1>
+              <p class="hero-sub">
+                A local Google Photos workbench for instant filtering, visual deduplication, quota forecasting, and safe bulk actions directly inside your browser.
+              </p>
+              <div class="hero-cta-wrap">
+                <button id="hero-launch-btn" class="btn btn-hero" type="button">Launch Live 50,000-Photo Demo</button>
+              </div>
+            </div>
+
+            <div class="hero-stage" aria-label="Live Interactive Sandbox Stage">
+              <div class="stage-bar">
+                <div class="stage-status-wrap">
+                  <img src="./assets/brand/logo.svg" alt="" width="22" height="22" />
+                  <span class="stage-status" id="demo-status-pill" role="status">Loading 50,000-item sandbox…</span>
+                </div>
+                <div class="stage-actions">
+                  <button id="hero-mobile-btn" class="btn btn-secondary btn-sm" type="button">Mobile Sheet Preview</button>
+                  <a class="btn btn-ghost btn-sm" href="#install">Install</a>
+                </div>
+              </div>
+              <div class="stage-frame">
+                <img src="./assets/screenshots/desktop-dashboard.png" alt="Google Photos Toolbox Storage Dashboard with live quota forecast, 12-month burn-rate chart, and Library Health Score" width="2880" height="1800" fetchpriority="high" />
+              </div>
+              <div class="stage-metrics">
+                <div class="stage-metric">
+                  <div class="stat-val accent" id="stat-items">50,000</div>
+                  <div class="stat-label">Synthetic media items</div>
+                </div>
+                <div class="stage-metric">
+                  <div class="stat-val ok" id="stat-filter-ms">1.91 ms</div>
+                  <div class="stat-label">Columnar 9-filter (50k CPU)</div>
+                </div>
+                <div class="stage-metric">
+                  <div class="stat-val warn" id="stat-dups">1,200+</div>
+                  <div class="stat-label">Visual, burst &amp; exact matches</div>
+                </div>
+                <div class="stage-metric">
+                  <div class="stat-val" id="stat-bundle">94.5 KiB</div>
+                  <div class="stat-label">Gzipped userscript size</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="live-benchmark">
+          <div class="container">
+            <div class="section-head">
+              <h2>Measure the engine on your own CPU</h2>
+              <p class="section-desc">Execute our single-pass filter compiler, Multi-Index Hashing (MIH) 64-bit dHash deduplicator, and O(1) RingLog right now in your browser against legacy GPTK v3.3.1 algorithms.</p>
+            </div>
+            <div class="panel">
+              <div class="bench-controls">
+                <div>
+                  <div class="bench-controls-title">Real Client-Side Execution</div>
+                  <div class="muted-sm" id="live-bench-status">Click Run to measure on your browser's JS engine (desktop or phone).</div>
+                </div>
+                <button id="run-live-bench-btn" class="btn btn-primary" type="button">Run 50k Filter Benchmark in Your Browser</button>
+              </div>
+              <div class="bench-results-grid">
+                <div class="bench-metric">
+                  <div class="bench-metric-title">50,000 items, 9 active filters</div>
+                  <div class="bench-metric-big" id="live-filter-speedup">--</div>
+                  <div class="bench-metric-sub" id="live-filter-detail">Toolbox single-pass vs GPTK multi-pass clone</div>
+                </div>
+                <div class="bench-metric">
+                  <div class="bench-metric-title">64-bit dHash similarity clustering</div>
+                  <div class="bench-metric-big" id="live-mih-speedup">--</div>
+                  <div class="bench-metric-sub" id="live-mih-detail">MIH pigeonhole vs O(n²) brute-force (100% parity)</div>
+                </div>
+                <div class="bench-metric">
+                  <div class="bench-metric-title">10,000 log lines stress test</div>
+                  <div class="bench-metric-big" id="live-log-speedup">--</div>
+                  <div class="bench-metric-sub" id="live-log-detail">rAF RingLog vs unbounded DOM append</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="benchmarks">
+          <div class="container">
+            <div class="section-head">
+              <h2>Verified performance from 50k to 500k libraries</h2>
+              <p class="section-desc">Deterministic x86_64 measurements (AMD EPYC 7B12, Node v22.23.5, <code>pnpm bench</code>) comparing legacy GPTK v3.3.1 and IDB v1 algorithms against Google Photos Toolbox v3.0.0.</p>
+            </div>
+
+            <div class="panel">
+              <div class="bench-switcher-head">
+                <div class="tabs" role="tablist" aria-label="Benchmark Datasets">
+                  <button class="tab-btn bench-tab-btn" role="tab" aria-selected="true" data-bench-tab="50k" type="button">50k Node.js Suite</button>
+                  <button class="tab-btn bench-tab-btn" role="tab" aria-selected="false" data-bench-tab="500k" type="button">500k Scale Stress</button>
+                  <button class="tab-btn bench-tab-btn" role="tab" aria-selected="false" data-bench-tab="wasm" type="button">Rust / WASM Parity</button>
+                </div>
+                <span class="bench-env-note" id="bench-suite-meta">AMD EPYC 7B12, Node v22.23.5, results-x86_64.json</span>
+              </div>
+
+              <div class="bench-panel active" id="bench-panel-50k" role="tabpanel">
+                <div class="bar-list">
+                  <div class="bar-item">
+                    <div class="bar-header"><span>1. Repeat multi-filter query (50k items, 9 filters, 80 ms RTT)</span><span class="speedup-readout" id="bar-repeat-badge">4,386.8× faster</span></div>
+                    <div class="bar-row"><span>GPTK v3.3.1</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val" id="bar-repeat-legacy">8,371.92 ms</span></div>
+                    <div class="bar-row"><span>Toolbox Columnar</span><div class="bar-track"><div class="bar-fill gptb" style="width:1%"></div></div><span class="bar-val" id="bar-repeat-gptb">1.91 ms</span></div>
+                  </div>
+                  <div class="bar-item">
+                    <div class="bar-header"><span>2. Pure CPU multi-filter pipeline (50k items, 9 filters)</span><span class="speedup-readout" id="bar-cpu-badge">27.2× faster</span></div>
+                    <div class="bar-row"><span>GPTK Multi-Pass</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val" id="bar-cpu-legacy">51.92 ms</span></div>
+                    <div class="bar-row"><span>Toolbox Columnar</span><div class="bar-track"><div class="bar-fill gptb" style="width:3.7%"></div></div><span class="bar-val" id="bar-cpu-gptb">1.91 ms</span></div>
+                  </div>
+                  <div class="bar-item">
+                    <div class="bar-header"><span>3. Visual similarity clustering (10k × 64-bit dHash, 0.95)</span><span class="speedup-readout" id="bar-mih-badge">13.1× faster</span></div>
+                    <div class="bar-row"><span>O(n²) Brute</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val" id="bar-mih-legacy">287.63 ms</span></div>
+                    <div class="bar-row"><span>Online 4×16 MIH</span><div class="bar-track"><div class="bar-fill gptb" style="width:7.6%"></div></div><span class="bar-val" id="bar-mih-gptb">21.94 ms</span></div>
+                  </div>
+                  <div class="bar-item">
+                    <div class="bar-header"><span>4. Album reorder HTTP calls (<code>QD9nKf</code>, 1,000 items)</span><span class="speedup-readout">500× fewer calls</span></div>
+                    <div class="bar-row"><span>GPTK 1/req</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val">1,000 POSTs</span></div>
+                    <div class="bar-row"><span>Toolbox Batch</span><div class="bar-track"><div class="bar-fill gptb" style="width:1.5%"></div></div><span class="bar-val">2 POSTs</span></div>
+                  </div>
+                  <div class="bar-item">
+                    <div class="bar-header"><span>5. Per-item metadata RPCs (<code>fDcn4b</code> + <code>AQNOFd</code>, 1k items)</span><span class="speedup-readout">20× fewer calls</span></div>
+                    <div class="bar-row"><span>GPTK 1/POST</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val">2,000 POSTs</span></div>
+                    <div class="bar-row"><span>Toolbox 20× Mux</span><div class="bar-track"><div class="bar-fill gptb" style="width:5%"></div></div><span class="bar-val">100 POSTs</span></div>
+                  </div>
+                  <div class="bar-item">
+                    <div class="bar-header"><span>6. UI log throughput (10,000 log lines)</span><span class="speedup-readout" id="bar-log-badge">190.7× faster</span></div>
+                    <div class="bar-row"><span>Unbounded Log</span><div class="bar-track"><div class="bar-fill legacy" style="width:100%"></div></div><span class="bar-val" id="bar-log-legacy">672.73 ms</span></div>
+                    <div class="bar-row"><span>RingLog (500 cap)</span><div class="bar-track"><div class="bar-fill gptb" style="width:1%"></div></div><span class="bar-val" id="bar-log-gptb">3.53 ms</span></div>
+                  </div>
+                </div>
+
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th scope="col">Benchmark (50k Node.js Suite)</th><th scope="col">Baseline</th><th scope="col">Toolbox v3.0</th><th scope="col">Measured advantage / output</th></tr></thead>
+                    <tbody id="dual-arch-tbody">
+                      <tr><td>Repeat 9-filter query (50k items)</td><td>8,371.92 ms</td><td><strong>1.91 ms</strong></td><td><strong>4,386.8× faster</strong> (zero RTT)</td></tr>
+                      <tr><td>Pure CPU columnar filter (50k items)</td><td>51.92 ms</td><td><strong>1.91 ms</strong></td><td><strong>27.2× faster</strong> (1,384 exact matches)</td></tr>
+                      <tr><td>Online 4×16 MIH clustering (10k @ 0.95)</td><td>287.63 ms</td><td><strong>21.94 ms</strong></td><td><strong>13.1× faster</strong> (400 clusters, 100% parity)</td></tr>
+                      <tr><td>Chunked IDB v2 write + reopen read (25k)</td><td>1,017.80 ms (v1)</td><td><strong>239.08 ms</strong></td><td><strong>4.3× faster</strong> (2,048-item pages)</td></tr>
+                      <tr><td>Album ordering / metadata RPCs (1,000 items)</td><td>1,000 / 2,000 POSTs</td><td><strong>2 / 100 POSTs</strong></td><td><strong>500× / 20× fewer HTTP round-trips</strong></td></tr>
+                      <tr><td>UI log stress (10,000 lines)</td><td>672.73 ms</td><td><strong>3.53 ms</strong></td><td><strong>190.7× faster</strong>, O(1) memory</td></tr>
+                      <tr><td>v3.0 burst &amp; 6-bucket ROI triage (50k / 500k)</td><td>--</td><td><strong>23.73 ms / 98.93 ms</strong></td><td>86 / 450 bursts, Pareto 2.4%</td></tr>
+                      <tr><td>v3.0 multi-account 3-tier diff (50k vs 10k)</td><td>--</td><td><strong>165.86 ms</strong></td><td>10,000 matched across <code>dedupKey</code>, dHash, meta</td></tr>
+                      <tr><td>v3.0 playbooks columnar dry-run (4 playbooks, 50k)</td><td>--</td><td><strong>209.60 ms</strong></td><td>12 rules over shared columnar index</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="bench-panel" id="bench-panel-500k" role="tabpanel" hidden>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th scope="col">500k Scale Stress Operation (<code>benchmarks/stress-500k.json</code>)</th><th scope="col">Dataset scale</th><th scope="col">Measured time</th><th scope="col">Output / notes</th></tr></thead>
+                    <tbody>
+                      <tr><td>Columnar bitset index build</td><td>500,000 items</td><td><strong>272.17 ms</strong></td><td>SoA typed arrays + 256-item zone maps</td></tr>
+                      <tr><td>Columnar 9-filter query / single-pass scan</td><td>500,000 items</td><td><strong>43.60 ms / 37.61 ms</strong></td><td>65,160 exact matched items</td></tr>
+                      <tr><td>64-bit dHash MIH clustering</td><td>100,000 images</td><td><strong>82.69 ms</strong></td><td>4,000 similarity clusters</td></tr>
+                      <tr><td>Chunked IDB v2 write / read</td><td>100,000 items</td><td><strong>471.00 ms / 479.00 ms</strong></td><td>Page-packed 2,048-item pages</td></tr>
+                      <tr><td>Quota burn-rate forecast</td><td>500,000 items</td><td><strong>1,274.76 ms</strong></td><td>12-month history + runway projection</td></tr>
+                      <tr><td>Shared-album quota audit</td><td>500,000 items</td><td><strong>552.99 ms</strong></td><td>Hog ranking across shared collections</td></tr>
+                      <tr><td>Burst &amp; 6-bucket ROI triage</td><td>500,000 items</td><td><strong>98.93 ms</strong></td><td>450 burst groups detected</td></tr>
+                      <tr><td>Multi-account 3-tier diff</td><td>250k vs 50k items</td><td><strong>1,071.52 ms</strong></td><td><code>dedupKey</code> + dHash + filename/meta</td></tr>
+                      <tr><td>Automation playbooks dry-run</td><td>500,000 items</td><td><strong>1,819.31 ms</strong></td><td>All 4 playbooks over shared columnar index</td></tr>
+                      <tr><td>RingLog UI buffer stress</td><td>100,000 lines</td><td><strong>25.96 ms</strong></td><td>Bounded 500-entry O(1) ring</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="bench-panel" id="bench-panel-wasm" role="tabpanel" hidden>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th scope="col">Optional Rust / WASM Kernel (<code>pnpm bench:rust</code>)</th><th scope="col">Legacy JS</th><th scope="col">Pure TS v3</th><th scope="col">Rust WASM</th><th scope="col">Speedup vs legacy</th></tr></thead>
+                    <tbody>
+                      <tr><td>Exact duplicate clustering (100k items)</td><td>162.97 ms</td><td>143.06 ms</td><td><strong>56.26 ms</strong></td><td><strong>2.9× faster</strong> (2,000 clusters)</td></tr>
+                      <tr><td>64-bit dHash MIH clustering (20k @ 0.95)</td><td>15.89 ms</td><td>15.89 ms</td><td><strong>4.19 ms</strong></td><td><strong>3.8× faster</strong> (800 clusters)</td></tr>
+                      <tr><td>E7 GPS normalization &amp; bucketing (100k coords)</td><td>26.65 ms</td><td>47.90 ms</td><td><strong>12.18 ms</strong></td><td><strong>2.2× faster</strong> (70,092 valid)</td></tr>
+                      <tr><td>Takeout fuzzy reconcile (50k, 5 locales)</td><td>201.95 ms</td><td>201.95 ms</td><td><strong>149.32 ms</strong></td><td><strong>1.35× faster</strong> (12,496 mismatches)</td></tr>
+                      <tr><td>Quota burn-rate forecasting (100k items)</td><td>36.76 ms</td><td>7.09 ms</td><td><strong>3.20 ms</strong></td><td><strong>11.5× faster</strong></td></tr>
+                      <tr><td>Duplicate merge album union (5k × 200 albums)</td><td>163.71 ms</td><td><strong>23.08 ms</strong></td><td>TS native</td><td><strong>7.1× faster</strong> (5,000 album links)</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="callout">
+                <strong>Honest Engineering Note:</strong> Local-index queries, CPU filtering, MIH visual clustering, RingLog rendering, and HTTP multiplexing speedups are reproducible on any machine. Cold first-time library ingestion and server-side bulk mutations remain bounded by Google Photos backend latency and per-account rate limits, handled via AIMD adaptive concurrency, jittered backoff, and resumable IndexedDB checkpoints.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="screenshots">
+          <div class="container">
+            <div class="section-head">
+              <h2>Built for desktop triage and mobile touch</h2>
+              <p class="section-desc">Every frame below was captured directly from the compiled Shadow DOM bundle across 1440×900 desktop and 390×844 mobile viewports during automated multi-browser E2E testing.</p>
+            </div>
+
+            <div class="gallery-grid">
+              <figure class="gallery-frame">
+                <div class="gallery-shot"><img src="./assets/screenshots/desktop-dashboard.png" alt="Desktop Storage Dashboard with Quota Bar, 12-Month Burn-Rate Chart, and Library Health Score" loading="lazy" /></div>
+                <figcaption><strong>Storage Dashboard &amp; Local Index</strong>Live quota meter, IndexedDB cache telemetry, 12-month burn-rate forecast, Library Health Score, and one-click Smart Recipes.</figcaption>
+              </figure>
+              <figure class="gallery-frame">
+                <div class="gallery-shot"><img src="./assets/screenshots/desktop-filter-preview.png" alt="Desktop 50,000-Item Dry-Run Filter Preview Grid" loading="lazy" /></div>
+                <figcaption><strong>Dry-Run Filter Preview Across 50,000 Items</strong>Inspect matched counts, quota-consuming bytes, query timing, and windowed thumbnail cards before mutating anything.</figcaption>
+              </figure>
+              <figure class="gallery-frame">
+                <div class="gallery-shot"><img src="./assets/screenshots/desktop-actions-canary.png" alt="Desktop Actions Panel with 1-Item Canary Mode and Inline 2-Step Arm/Confirm" loading="lazy" /></div>
+                <figcaption><strong>Canary Mode &amp; Inline Two-Step Guard</strong>Test any bulk action on one single item first with an explicit inline Arm to Confirm guard without native popups.</figcaption>
+              </figure>
+              <figure class="gallery-frame">
+                <div class="gallery-shot"><img src="./assets/screenshots/desktop-pro-tools.png" alt="Desktop v3.0 Pro Tools Suite" loading="lazy" /></div>
+                <figcaption><strong>Seven Integrated Local Pro Engines</strong>Export Immich or PhotoPrism manifests, reconcile Takeout diffs, merge duplicates, audit shared quota, diff accounts, triage bursts, and run Playbooks.</figcaption>
+              </figure>
+            </div>
+
+            <div class="gallery-mobile-band">
+              <div class="gallery-mobile-row">
+                <figure class="gallery-frame">
+                  <div class="mobile-shot-wrap"><img src="./assets/screenshots/mobile-bottom-sheet.png" alt="Mobile Touch Bottom Sheet Storage Dashboard (390x844)" loading="lazy" /></div>
+                  <figcaption><strong>Mobile Bottom Sheet</strong>Live quota meter, 12-month burn-rate forecast, safe-area padding, and 44px+ touch targets.</figcaption>
+                </figure>
+                <figure class="gallery-frame">
+                  <div class="mobile-shot-wrap"><img src="./assets/screenshots/mobile-filter-preview.png" alt="Mobile Filter &amp; Dry-Run Preview Results (390x844)" loading="lazy" /></div>
+                  <figcaption><strong>Mobile Dry-Run Preview</strong>Filter 50,000 items in milliseconds with two-column preview cards above the sticky Stop bar.</figcaption>
+                </figure>
+                <figure class="gallery-frame">
+                  <div class="mobile-shot-wrap"><img src="./assets/screenshots/mobile-pro-tools.png" alt="Mobile Shared-Library Quota Audit &amp; Pro Tools (390x844)" loading="lazy" /></div>
+                  <figcaption><strong>Mobile Pro Tools &amp; Shared Audit</strong>Audit invisible shared-album quota hogs, export Immich manifests, or reconcile Takeout diffs from a phone.</figcaption>
+                </figure>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="install">
+          <div class="container">
+            <div class="section-head">
+              <h2>Install on desktop or mobile in sixty seconds</h2>
+              <p class="section-desc">Choose your browser below. Every build target is compiled deterministically from audited first-party TypeScript with published SHA-256 checksums.</p>
+            </div>
+
+            <div class="panel">
+              <div class="install-tabs-wrap">
+                <div class="tabs" role="tablist" aria-label="Browser Platforms">
+                  <button class="tab-btn install-tab-btn" role="tab" aria-selected="true" data-tab="chromium-desktop" type="button">Chrome / Edge / Brave</button>
+                  <button class="tab-btn install-tab-btn" role="tab" aria-selected="false" data-tab="firefox" type="button">Firefox Desktop &amp; Android</button>
+                  <button class="tab-btn install-tab-btn" role="tab" aria-selected="false" data-tab="android-chromium" type="button">Android Kiwi / Quetta</button>
+                  <button class="tab-btn install-tab-btn" role="tab" aria-selected="false" data-tab="safari" type="button">iOS / macOS Safari</button>
+                  <button class="tab-btn install-tab-btn" role="tab" aria-selected="false" data-tab="bookmarklet" type="button">Stock Mobile (1-Tap)</button>
+                </div>
+              </div>
+
+              <div class="tab-panel active" id="tab-chromium-desktop" role="tabpanel">
+                <div class="install-grid">
+                  <div class="install-col">
+                    <h3>Native Chromium MV3 Extension (Recommended)</h3>
+                    <p>Uses native Manifest V3 <code>"world": "MAIN"</code> on Chrome, Edge, Brave, Vivaldi, Opera, and Arc with zero CSP workarounds.</p>
+                    <ol>
+                      <li>Download <code>google-photos-toolbox-chromium-mv3.zip</code> from Releases and unzip.</li>
+                      <li>Open <code>chrome://extensions</code> and enable <strong>Developer mode</strong>.</li>
+                      <li>Click <strong>Load unpacked</strong> and select the unzipped folder.</li>
+                      <li>Visit <code>https://photos.google.com</code> and click the toolbar icon or floating pill.</li>
+                    </ol>
+                    <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-chromium-mv3.zip">Download Chromium MV3 (.zip)</a>
+                  </div>
+                  <div class="install-col">
+                    <h3>Tampermonkey / Violentmonkey Userscript</h3>
+                    <p>Automatic updates with a single click and zero browser developer mode required.</p>
+                    <ol>
+                      <li>Install <strong>Violentmonkey</strong> or <strong>Tampermonkey</strong>.</li>
+                      <li>Click below to open <code>google-photos-toolbox.user.js</code>.</li>
+                      <li>Confirm installation, then open <code>https://photos.google.com</code>.</li>
+                    </ol>
+                    <a class="btn btn-secondary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js">Install Userscript (.user.js)</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tab-panel" id="tab-firefox" role="tabpanel" hidden>
+                <div class="install-grid">
+                  <div class="install-col">
+                    <h3>Firefox Desktop &amp; Firefox for Android (.xpi)</h3>
+                    <p>Built with native Firefox 128+ MV3 <code>"world": "MAIN"</code> injection and explicit <code>gecko</code> &amp; <code>gecko_android</code> (&ge; 128.0) support, with zero <code>web_accessible_resources</code>.</p>
+                    <ol>
+                      <li>Download <code>google-photos-toolbox-firefox.xpi</code> from GitHub Releases.</li>
+                      <li><strong>Desktop</strong>: Open <code>about:addons</code>, click the gear icon, and choose <em>Install Add-on From File</em> (or load temporarily in <code>about:debugging</code>).</li>
+                      <li><strong>Android</strong>: Install in Firefox Nightly/Fennec or via Violentmonkey for Firefox Android, then visit <code>photos.google.com</code>.</li>
+                    </ol>
+                    <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-firefox.xpi">Download Firefox WebExtension (.xpi)</a>
+                  </div>
+                  <div class="install-col">
+                    <h3>Firefox Android via Violentmonkey / Tampermonkey</h3>
+                    <p>Fastest zero-setup path on stock Play Store Firefox for Android.</p>
+                    <ol>
+                      <li>Open Firefox for Android, open Menu, choose <strong>Extensions</strong>, and install <strong>Tampermonkey</strong> or <strong>Violentmonkey</strong>.</li>
+                      <li>Tap the install link below and approve the userscript.</li>
+                      <li>Open <code>photos.google.com</code> and the mobile bottom-sheet pill appears automatically.</li>
+                    </ol>
+                    <a class="btn btn-secondary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js">Install Userscript (.user.js)</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tab-panel" id="tab-android-chromium" role="tabpanel" hidden>
+                <div class="install-grid">
+                  <div class="install-col">
+                    <h3>Kiwi / Quetta / Lemur / Mises / Edge Canary (Android)</h3>
+                    <p>Full Manifest V3 support right on your Android phone with native touch-sheet UI and Screen Wake Lock during long operations.</p>
+                    <ol>
+                      <li>Download <code>google-photos-toolbox-chromium-mv3.zip</code> to your phone.</li>
+                      <li>Open the browser's <strong>Extensions</strong> page and enable <strong>Developer mode</strong>.</li>
+                      <li>Tap <strong>+ (from .zip/.crx/.user.js)</strong> and pick the downloaded <code>.zip</code>.</li>
+                      <li>Navigate to <code>photos.google.com</code> and tap the bottom-right Toolbox pill.</li>
+                    </ol>
+                    <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox-chromium-mv3.zip">Download Android Chromium MV3 (.zip)</a>
+                  </div>
+                  <div class="install-col">
+                    <h3>Android Userscript Option</h3>
+                    <p>Prefer managing scripts in Violentmonkey or Tampermonkey on Kiwi or Quetta?</p>
+                    <ol>
+                      <li>Install Violentmonkey or Tampermonkey from Chrome Web Store inside your Android browser.</li>
+                      <li>Tap the link below to add <code>google-photos-toolbox.user.js</code>.</li>
+                    </ol>
+                    <a class="btn btn-secondary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js">Install Userscript (.user.js)</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tab-panel" id="tab-safari" role="tabpanel" hidden>
+                <div class="install-grid">
+                  <div class="install-col">
+                    <h3>Userscripts App (iOS / iPadOS / macOS)</h3>
+                    <p>Cleanest native Safari experience across iPhone, iPad, and Mac.</p>
+                    <ol>
+                      <li>Install <strong>Userscripts</strong> (by Justin Wasack) or <strong>Stay</strong> from the App Store.</li>
+                      <li>Enable the Safari Extension in <strong>Settings &rarr; Safari &rarr; Extensions</strong> and allow on <code>photos.google.com</code>.</li>
+                      <li>Save <code>google-photos-toolbox.user.js</code> into your Userscripts folder (or paste the URL in Stay).</li>
+                      <li>Open <code>https://photos.google.com</code> in Safari; the bottom sheet adapts to iPhone safe areas.</li>
+                    </ol>
+                    <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/google-photos-toolbox.user.js">Download Safari Userscript (.user.js)</a>
+                  </div>
+                  <div class="install-col">
+                    <h3>Zero-Extension Mobile Safari Fallback</h3>
+                    <p>Prefer not to install an App Store extension? Switch to the <strong>Stock Mobile (1-Tap)</strong> tab for our 432-byte one-tap CSP-nonce bookmarklet.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tab-panel" id="tab-bookmarklet" role="tabpanel" hidden>
+                <div class="install-grid">
+                  <div class="install-col">
+                    <h3>One-Tap Compact Mobile Bookmarklet (432 bytes, CSP Nonce + Trusted Types)</h3>
+                    <p>Zero extensions required. Copies the live Google Photos CSP nonce and cached Trusted Types policy, fits inside stock Mobile Chrome and Safari URL limits, and opens the bottom sheet on tap.</p>
+                    <div class="code-box" id="bookmarklet-loader-code">javascript:(()=>{if(window.gptb)return dispatchEvent(new CustomEvent('gptb:toggle'));const u='https://muhib-karim.github.io/google-photos-toolbox/bookmarklet.js',s=document.createElement('script'),n=[...document.scripts].find(x=>x.nonce)?.nonce;if(n)s.nonce=n;try{s.src=(window.__gptbTT||(window.__gptbTT=trustedTypes.createPolicy('gptb_l',{createScriptURL:x=>x}))).createScriptURL(u)}catch{s.src=u}document.head.appendChild(s)})();</div>
+                    <div class="flex-wrap">
+                      <button id="copy-bookmarklet-btn" class="btn btn-primary btn-sm" type="button">Copy Bookmarklet</button>
+                      <a class="btn btn-secondary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest/download/bookmarklet-inline.txt">Self-Contained Inline Version</a>
+                    </div>
+                  </div>
+                  <div class="install-col">
+                    <h3>How to Use on Stock Mobile Chrome &amp; Safari</h3>
+                    <ol>
+                      <li>Tap <strong>Copy Bookmarklet</strong> on the left.</li>
+                      <li>Bookmark any page in Chrome or Safari and edit that bookmark.</li>
+                      <li>Name it <code>Photos Toolbox</code> and paste the copied <code>javascript:...</code> snippet into the URL field.</li>
+                      <li>Open <code>https://photos.google.com</code>, tap the address bar, type <code>Photos Toolbox</code>, and tap the bookmark.</li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="features">
+          <div class="container">
+            <div class="section-head">
+              <h2>Seven local engines in a single drawer</h2>
+              <p class="section-desc">Columnar Bitsets, Chunked IndexedDB v2, Transferable Web Workers, and all seven Pro engines compiled into a ~94.5 KiB gzipped bundle with zero external dependencies.</p>
+            </div>
+
+            <div class="feature-grid">
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                <h3>Columnar Bitsets &amp; IDB v2</h3>
+                <p>SoA <code>Uint32Array</code> bitsets, 256-item zone maps, chunked 2,048-item IDB v2 storage, and Transferable Web Worker 64-bit MIH offloading with automatic CSP fallback.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+                <h3>Multi-Account 3-Tier Diff</h3>
+                <p>Export portable <code>AccountSnapshot</code> v1 JSONs and run O(P+S) comparisons (<code>dedupKey</code>, dHash, filename/meta) to find duplicate waste and caption or GPS gaps.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <h3>Burst &amp; 6-Bucket ROI Triage</h3>
+                <p>Detects rapid sequential camera bursts (keeping your highest-scored keeper), ranks 6 reclaim buckets by <code>bytesPerItem</code>, and highlights Top-100 Pareto share.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                <h3>Automation Playbooks</h3>
+                <p>Four built-in multi-step playbooks plus custom JSON rules evaluated instantaneously via shared columnar dry-run simulation, backed by 1-Item Canary and Arm/Confirm guards.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <h3>Migration Bridge (Immich / ExifTool)</h3>
+                <p>Export your local index as a complete Immich v1 manifest plus Node album-sync script, ExifTool <code>-json=</code> PhotoPrism sidecars, or formula-safe portable CSV/JSON.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                <h3>Takeout Reconciliation</h3>
+                <p>Import <code>google-takeout-metadata-fixer</code>, ExifTool JSON, or Takeout sidecars, diff local corrected dates against cloud dates, and batch-fix via 20× multiplexed RPCs.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg>
+                <h3>Non-Lossy Duplicate Merge</h3>
+                <p>Unions loser captions, favorites, and album memberships onto the highest-quality keeper first, sparing losers whenever any metadata write fails.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <h3>Quota Forecast &amp; Shared Audit</h3>
+                <p>12-month burn-rate sparkline, projected fill date, dynamic <code>+months runway</code> recommendations, 5-dimension Library Health Score, and shared-album hog audit.</p>
+              </div>
+              <div class="feature-cell">
+                <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <h3>Chrome Web Store MV3 &amp; Privacy</h3>
+                <p>Least-privilege <code>activeTab</code> + <code>scripting</code> manifest, zero remote code, and hosted <a href="./privacy.html">Privacy Policy</a> verified by automated CWS compliance tests.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="safety">
+          <div class="container">
+            <div class="section-head">
+              <h2>Engineered to protect your photo library</h2>
+              <p class="section-desc">Zero backend servers, least-privilege browser permissions, and deterministic checkpointing keep every bulk action under your direct control.</p>
+            </div>
+
+            <div class="safety-grid">
+              <div class="safety-item">
+                <h3>Zero servers or telemetry</h3>
+                <p>Every RPC stays strictly between your browser tab and <code>photos.google.com</code>.</p>
+              </div>
+              <div class="safety-item">
+                <h3>Trusted Types safe</h3>
+                <p>Uses a dedicated named <code>gptb_worker</code> policy with zero HTML sinks or default-policy overrides.</p>
+              </div>
+              <div class="safety-item">
+                <h3>Account-isolated IDB v2</h3>
+                <p>Chunked IndexedDB records and checkpoints are strictly scoped per Google account email.</p>
+              </div>
+              <div class="safety-item">
+                <h3>Resumable and abortable</h3>
+                <p>Cancel mid-run or mid-playbook at any millisecond and resume safely from the last saved checkpoint.</p>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="doc-head">
+                <div>
+                  <h3>ISTQB Verified &amp; Production Documentation</h3>
+                  <div class="muted-sm">235/235 Vitest tests (15 suites), 73/73 real browser E2E checks across Chromium MV3, Firefox 135, and WebKit 18.4, 500k scale stress verified, and zero runtime dependencies.</div>
+                </div>
+                <a class="btn btn-primary btn-sm" href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest" target="_blank" rel="noopener">Download v3.0.0 Artifacts</a>
+              </div>
+              <div class="doc-directory">
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/docs/INSTALL.md" target="_blank" rel="noopener"><span>60-Second Install Guide</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/docs/CHROME_WEB_STORE.md" target="_blank" rel="noopener"><span>Chrome Web Store Pack</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="./privacy.html"><span>Privacy Policy</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/docs/TEST_PLAN.md" target="_blank" rel="noopener"><span>ISTQB Master Test Plan</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener"><span>Architecture</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/SECURITY.md" target="_blank" rel="noopener"><span>Security Policy</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/docs/TROUBLESHOOTING.md" target="_blank" rel="noopener"><span>Troubleshooting</span><span aria-hidden="true">&rarr;</span></a>
+                <a class="doc-link" href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><span>Changelog</span><span aria-hidden="true">&rarr;</span></a>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+    <footer>
+      <div class="container">
+        <div class="footer-inner">
+          <div class="footer-brand">
+            <img src="./assets/brand/logo.svg" alt="" width="28" height="28" />
+            <div>
+              <strong>Google Photos Toolbox v3.0</strong> · MIT License ·
+              <a href="./privacy.html">Privacy Policy</a> ·
+              Built by <a href="https://muhibkarim.me/" target="_blank" rel="noopener">Muhib Karim</a>
+            </div>
+          </div>
+          <div class="footer-links">
+            <a href="https://muhibkarim.me/" target="_blank" rel="noopener">muhibkarim.me</a>
+            <a href="https://github.com/muhib-karim/google-photos-toolbox" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest" target="_blank" rel="noopener">Releases</a>
+            <a class="bmc-btn" href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+              <span>Buy Me a Coffee</span>
+            </a>
+          </div>
+        </div>
+        <div class="footer-note">
+          Google Photos RPC conventions &amp; anonymized parser fixtures attributed under MIT to
+          <a href="https://github.com/xob0t/Google-Photos-Toolkit" target="_blank" rel="noopener">xob0t/Google-Photos-Toolkit</a>.
+        </div>
+      </div>
+    </footer>
+
+    <script src="./demo-bundle.js" defer></script>
+    <script>
+      (() => {
+        const $ = (id) => document.getElementById(id);
+
+        // Clean scrolled header separation once scrolled past hero top
+        const siteNav = $('site-nav');
+        if (siteNav) {
+          const updateNav = () => siteNav.classList.toggle('is-scrolled', window.scrollY > 12);
+          updateNav();
+          window.addEventListener('scroll', updateNav, { passive: true });
+        }
+
+        // Accessible keyboard-navigable tabs helper
+        function bindTabGroup(buttonSelector, onSelect) {
+          const buttons = [...document.querySelectorAll(buttonSelector)];
+          buttons.forEach((btn, idx) => {
+            btn.setAttribute('tabindex', btn.getAttribute('aria-selected') === 'true' ? '0' : '-1');
+            btn.addEventListener('click', () => activate(btn));
+            btn.addEventListener('keydown', (e) => {
+              let next = -1;
+              if (e.key === 'ArrowRight') next = (idx + 1) % buttons.length;
+              else if (e.key === 'ArrowLeft') next = (idx - 1 + buttons.length) % buttons.length;
+              else if (e.key === 'Home') next = 0;
+              else if (e.key === 'End') next = buttons.length - 1;
+              if (next >= 0) {
+                e.preventDefault();
+                activate(buttons[next]);
+                buttons[next].focus();
+              }
+            });
+          });
+          function activate(targetBtn) {
+            buttons.forEach((b) => {
+              const sel = b === targetBtn;
+              b.setAttribute('aria-selected', String(sel));
+              b.setAttribute('tabindex', sel ? '0' : '-1');
+            });
+            onSelect(targetBtn);
+          }
+        }
+
+        // Install Matrix tabs (preserves .tab-panel.active for Playwright assertions)
+        const tabPanels = [...document.querySelectorAll('#install .tab-panel')];
+        bindTabGroup('#install .install-tab-btn', (btn) => {
+          const target = btn.getAttribute('data-tab');
+          for (const p of tabPanels) {
+            const active = p.id === `tab-${target}`;
+            p.classList.toggle('active', active);
+            p.hidden = !active;
+          }
+        });
+
+        // Benchmark Dataset Switcher (50k Node vs 500k Stress vs Rust/WASM)
+        const benchPanels = [...document.querySelectorAll('#benchmarks .bench-panel')];
+        const benchMeta = $('bench-suite-meta');
+        const suiteMetaLabels = {
+          '50k': 'AMD EPYC 7B12, Node v22.23.5, results-x86_64.json',
+          '500k': 'AMD EPYC 7B12, 500,000 items, stress-500k.json',
+          wasm: 'Linux x64, Node v22.23.5, results-rust-accel.json',
+        };
+        bindTabGroup('#benchmarks .bench-tab-btn', (btn) => {
+          const key = btn.getAttribute('data-bench-tab');
+          for (const p of benchPanels) {
+            const active = p.id === `bench-panel-${key}`;
+            p.classList.toggle('active', active);
+            p.hidden = !active;
+          }
+          if (benchMeta && key && suiteMetaLabels[key]) benchMeta.textContent = suiteMetaLabels[key];
+        });
+
+        const copyBtn = $('copy-bookmarklet-btn'), bmCode = $('bookmarklet-loader-code');
+        copyBtn?.addEventListener('click', async () => {
+          const snippet = (bmCode?.textContent || '').trim();
+          try {
+            await navigator.clipboard.writeText(snippet);
+            copyBtn.textContent = 'Copied Bookmarklet';
+            setTimeout(() => { copyBtn.textContent = 'Copy Bookmarklet'; }, 2000);
+          } catch {
+            if (bmCode) { const r = document.createRange(); r.selectNodeContents(bmCode); const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r); }
+            copyBtn.textContent = 'Selected - Press Copy';
+          }
+        });
+
+        const statusPill = $('demo-status-pill'), mobileBar = $('mobile-preview-bar');
+        const setMobilePreview = (on) => { window.GPTB_DEMO?.setMobilePreview?.(on); mobileBar?.classList.toggle('visible', on); };
+        const launchDemo = (mobile) => {
+          const d = window.GPTB_DEMO;
+          if (!d) { if (statusPill) statusPill.textContent = 'Sandbox still loading, try again in a moment…'; return; }
+          setMobilePreview(Boolean(mobile)); d.open();
+        };
+        $('nav-launch-btn')?.addEventListener('click', () => launchDemo(false));
+        $('hero-launch-btn')?.addEventListener('click', () => launchDemo(false));
+        $('hero-mobile-btn')?.addEventListener('click', () => launchDemo(true));
+        $('exit-mobile-preview-btn')?.addEventListener('click', () => setMobilePreview(false));
+
+        const runBtn = $('run-live-bench-btn'), benchStatus = $('live-bench-status');
+        runBtn?.addEventListener('click', () => {
+          const d = window.GPTB_DEMO;
+          if (!d?.runBenchmark) { if (benchStatus) benchStatus.textContent = 'Demo bundle is still loading…'; return; }
+          runBtn.disabled = true; runBtn.textContent = 'Running on your CPU…';
+          if (benchStatus) benchStatus.textContent = 'Executing 50,000-item filter + MIH clustering + RingLog benchmark…';
+          requestAnimationFrame(() => setTimeout(() => {
+            try {
+              const r = d.runBenchmark();
+              const set = (id, txt) => { const n = $(id); if (n) n.textContent = txt; };
+              set('live-filter-speedup', `${r.filter.speedup.toFixed(1)}× faster`);
+              set('live-filter-detail', `Toolbox: ${r.filter.gptbMs.toFixed(2)}ms vs GPTK: ${r.filter.legacyMs.toFixed(2)}ms (${r.filter.matched} matched)`);
+              set('stat-filter-ms', `${r.filter.gptbMs.toFixed(1)} ms`);
+              set('live-mih-speedup', `${r.similarity.speedup.toFixed(1)}× faster`);
+              set('live-mih-detail', `MIH: ${r.similarity.mihMs.toFixed(2)}ms vs Brute: ${r.similarity.bruteMs.toFixed(2)}ms (${r.similarity.clusters} clusters, exact=${r.similarity.exactParity})`);
+              set('live-log-speedup', `${r.ringLog.speedup.toFixed(1)}× faster`);
+              set('live-log-detail', `RingLog: ${r.ringLog.ringMs.toFixed(2)}ms (${r.ringLog.retainedNodes} nodes) vs Naive: ${r.ringLog.naiveMs.toFixed(2)}ms (${r.ringLog.naiveNodes} nodes)`);
+              set('live-bench-status', `Completed live on your device in ${r.totalElapsedMs.toFixed(1)}ms.`);
+            } catch (err) {
+              if (benchStatus) benchStatus.textContent = `Benchmark error: ${err instanceof Error ? err.message : String(err)}`;
+            } finally {
+              runBtn.disabled = false; runBtn.textContent = 'Run Again on Your Browser';
+            }
+          }, 25));
+        });
+
+        window.addEventListener('gptb:demo-ready', (ev) => {
+          const info = ev.detail || {};
+          if (statusPill) statusPill.textContent = `${(info.itemCount || 50000).toLocaleString()} items ready (${info.albumCount || 20} albums, ${info.totalGb || '280'} GB simulated)`;
+          if ($('stat-items') && info.itemCount) $('stat-items').textContent = info.itemCount.toLocaleString();
+          if ($('stat-dups') && info.duplicateCount) $('stat-dups').textContent = `${info.duplicateCount.toLocaleString()}+`;
+        });
+      })();
+    </script>
+  </body>
+</html>
