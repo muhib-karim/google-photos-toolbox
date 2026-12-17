@@ -194,7 +194,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .gptb-header{padding:10px 14px}
   .gptb-status-pill{display:none}
   .gptb-body{flex-direction:column}
-  .gptb-sidebar{width:100%;flex-direction:row;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid var(--gptb-border);padding:8px 10px;gap:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .gptb-sidebar{width:100%;flex-direction:row;overflow-x:auto;overflow-y:hidden;border-inline-end:none;border-bottom:1px solid var(--gptb-border);padding:8px 10px;gap:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .gptb-sidebar::-webkit-scrollbar{display:none}
   .gptb-nav-btn{width:auto;flex-shrink:0;min-height:44px;padding:8px 12px}
   .gptb-scroll-area{padding:14px 14px 24px}
