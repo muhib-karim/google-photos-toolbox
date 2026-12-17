@@ -1,0 +1,429 @@
+name: Cloud End-User Agent QA
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  deployment_status:
+  schedule:
+    - cron: '0 4 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      matrix_scope:
+        description: 'Persona matrix scope (pr = 5 core surfaces, full = 12 cross-OS/locale/device personas)'
+        type: choice
+        default: 'pr'
+        options: ['pr', 'full']
+      target_url:
+        description: 'Optional live Showcase URL (defaults to ephemeral built docs/ server or GitHub Pages on schedule)'
+        type: string
+        default: ''
+      model:
+        description: 'Optional LLM model override (auto-detects BYOK secret or GitHub Models openai/gpt-4.1-mini)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  models: read
+  pull-requests: write
+
+concurrency:
+  group: cloud-ux-qa-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-artifacts:
+    name: Build Surfaces & Resolve Persona Matrix
+    if: ${{ github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      persona_matrix: ${{ steps.matrix.outputs.matrix }}
+      target_url: ${{ steps.target.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install root dependencies & build all surfaces
+        run: pnpm install --frozen-lockfile && pnpm build
+
+      - name: Resolve target URL
+        id: target
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "deployment_status" ]; then
+            URL="${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url || 'https://muhib-karim.github.io/google-photos-toolbox/' }}"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.target_url }}" ]; then
+            URL="${{ inputs.target_url }}"
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            URL="https://muhib-karim.github.io/google-photos-toolbox/"
+          else
+            URL=""
+          fi
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Compute persona matrix from qa-agent/personas.mjs
+        id: matrix
+        shell: bash
+        run: |
+          SCOPE="pr"
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.matrix_scope }}" = "full" ]; then
+            SCOPE="full"
+          fi
+          MATRIX=$(node --input-type=module -e "
+            import { PERSONAS } from './qa-agent/personas.mjs';
+            const scope = process.argv[1];
+            const selected = scope === 'full' ? PERSONAS : PERSONAS.filter((p) => p.scope === 'pr');
+            console.log(JSON.stringify(selected.map((p) => ({ id: p.id, os: p.os, browser: p.browser }))));
+          " "$SCOPE")
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload built dist and docs artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gptb-built-artifacts
+          path: |
+            dist/
+            docs/
+          retention-days: 7
+
+  playwright-baseline-e2e:
+    name: Baseline Browser E2E (${{ matrix.os }} · ${{ matrix.browser }})
+    needs: build-artifacts
+    if: ${{ always() && needs.build-artifacts.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: chromium
+            test_ext: 'true'
+          - os: ubuntu-latest
+            browser: firefox
+            test_ext: 'false'
+          - os: ubuntu-latest
+            browser: webkit
+            test_ext: 'false'
+          - os: macos-latest
+            browser: webkit
+            test_ext: 'false'
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: gptb-built-artifacts
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Playwright runtime in qa-agent
+        run: |
+          npm --prefix qa-agent install --no-audit --no-fund
+          mkdir -p node_modules
+          ln -snf ../qa-agent/node_modules/playwright node_modules/playwright
+
+      - name: Install ${{ matrix.browser }} browser
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            ./qa-agent/node_modules/.bin/playwright install --with-deps ${{ matrix.browser }}
+          else
+            ./qa-agent/node_modules/.bin/playwright install ${{ matrix.browser }}
+          fi
+
+      - name: Run baseline multi-engine E2E suite
+        run: |
+          mkdir -p baseline-out/screenshots
+          set +e
+          node tests/e2e/playwright.spec.mjs \
+            --browser=${{ matrix.browser }} \
+            --test-extension=${{ matrix.test_ext }} \
+            --screenshots-dir=baseline-out/screenshots \
+            --report-json=baseline-out/raw-report.json \
+            > baseline-out/stdout.log 2>&1
+          E2E_EXIT=$?
+          set -e
+          cat baseline-out/stdout.log
+          node -e "
+            const fs = require('node:fs');
+            const code = Number(process.argv[1]);
+            const rawPath = 'baseline-out/raw-report.json';
+            const raw = fs.existsSync(rawPath) ? JSON.parse(fs.readFileSync(rawPath, 'utf8')) : null;
+            const out = {
+              tool: 'playwright-baseline',
+              browser: '${{ matrix.browser }}',
+              os: '${{ matrix.os }}',
+              passed: code === 0 && Boolean(raw),
+              checksCount: raw?.checks?.length ?? 0,
+              error: code === 0 ? null : 'Exit code ' + code,
+            };
+            fs.writeFileSync('baseline-out/playwright-e2e-${{ matrix.os }}-${{ matrix.browser }}.json', JSON.stringify(out, null, 2));
+            process.exit(code);
+          " "$E2E_EXIT"
+
+      - name: Upload baseline E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-e2e-${{ matrix.os }}-${{ matrix.browser }}
+          path: baseline-out/
+          retention-days: 14
+
+  autonomous-persona-qa:
+    name: Agent Persona (${{ matrix.id }})
+    needs: build-artifacts
+    if: ${{ always() && needs.build-artifacts.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.build-artifacts.outputs.persona_matrix) }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: gptb-built-artifacts
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install qa-agent dependencies
+        run: npm --prefix qa-agent install --no-audit --no-fund
+
+      - name: Install Playwright ${{ matrix.browser }}
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            ./qa-agent/node_modules/.bin/playwright install --with-deps ${{ matrix.browser }}
+          else
+            ./qa-agent/node_modules/.bin/playwright install ${{ matrix.browser }}
+          fi
+
+      - name: Run autonomous end-user persona agent
+        id: run_persona
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          QA_LLM_MODEL: ${{ inputs.model }}
+          TARGET_URL: ${{ needs.build-artifacts.outputs.target_url }}
+          RUNNER_OS: ${{ matrix.os }}
+        run: |
+          node qa-agent/agent-runner.mjs \
+            --persona=${{ matrix.id }} \
+            --out-dir=qa-agent/artifacts/${{ matrix.id }}
+
+      - name: Upload persona evidence (screenshots, video, trace, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: persona-${{ matrix.id }}
+          path: qa-agent/artifacts/${{ matrix.id }}/
+          retention-days: 14
+
+  e2e-inc-explore:
+    name: e2e-inc/e2e Autonomous Explore
+    needs: build-artifacts
+    if: ${{ always() && needs.build-artifacts.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: gptb-built-artifacts
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install qa-agent dependencies and e2e-web Chromium
+        run: |
+          npm --prefix qa-agent install --no-audit --no-fund
+          ./qa-agent/node_modules/.bin/e2e-web install chromium --with-deps
+
+      - name: Run e2e-inc/e2e autonomous explorer
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          QA_LLM_MODEL: ${{ inputs.model }}
+          TARGET_URL: ${{ needs.build-artifacts.outputs.target_url }}
+        run: |
+          node qa-agent/run-e2e-explore.mjs --out-dir=qa-agent/artifacts/e2e-explore
+
+      - name: Upload e2e-inc/e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-explore-evidence
+          path: qa-agent/artifacts/e2e-explore/
+          retention-days: 14
+
+  rust-wasm-parity:
+    name: Optional Rust/WASM Parity & Benchmarks
+    needs: build-artifacts
+    if: ${{ always() && needs.build-artifacts.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack binary
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.2/wasm-pack-v0.15.2-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build WASM and run full WASM-accelerated suite + Rust benchmarks
+        run: |
+          pnpm install --frozen-lockfile
+          mkdir -p rust-wasm-out
+          set +e
+          (pnpm build:wasm && GPTB_GLOBAL_WASM=1 pnpm test && pnpm bench:rust) > rust-wasm-out/rust-wasm.log 2>&1
+          RW_EXIT=$?
+          set -e
+          cat rust-wasm-out/rust-wasm.log
+          node -e "
+            const fs = require('node:fs');
+            const code = Number(process.argv[1]);
+            fs.writeFileSync('rust-wasm-out/rust-wasm-result.json', JSON.stringify({
+              tool: 'rust-wasm-parity',
+              passed: code === 0,
+              error: code === 0 ? null : 'Exit code ' + code,
+            }, null, 2));
+            process.exit(code);
+          " "$RW_EXIT"
+
+      - name: Upload Rust/WASM parity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-wasm-parity
+          path: rust-wasm-out/
+          retention-days: 14
+
+  judge-and-report:
+    name: Judge Triage, PR Report & Release Gate
+    needs: [build-artifacts, playwright-baseline-e2e, autonomous-persona-qa, e2e-inc-explore, rust-wasm-parity]
+    if: ${{ always() && (github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download all QA job artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: collected-artifacts
+
+      - name: Run Cross-Surface Judge & Generate Triaged Report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          QA_LLM_MODEL: ${{ inputs.model }}
+        run: |
+          set +e
+          node qa-agent/judge.mjs --artifacts-dir=collected-artifacts --out-dir=final-report
+          JUDGE_EXIT=$?
+          set -e
+          echo "JUDGE_EXIT=$JUDGE_EXIT" >> "$GITHUB_ENV"
+          cat final-report/triaged-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unified Cloud End-User QA report & evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-ux-qa-report
+          path: |
+            final-report/
+            collected-artifacts/
+          retention-days: 30
+
+      - name: Post or update sticky PR comment
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const marker = '<!-- gptb-cloud-ux-qa -->';
+            let body = fs.existsSync('final-report/triaged-report.md')
+              ? fs.readFileSync('final-report/triaged-report.md', 'utf8')
+              : `${marker}\n## Cloud End-User Agent QA Report — **BLOCKING FAIL**\n\nJudge did not emit final-report/triaged-report.md.`;
+            if (body.length > 60000) {
+              body = body.slice(0, 60000) + '\n\n*(Report truncated to fit GitHub PR comment limit; see cloud-ux-qa-report artifact for full JSON/Markdown.)*';
+            }
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Enforce Cloud End-User QA gate
+        run: |
+          echo "Judge exit code: ${JUDGE_EXIT}"
+          if [ "${JUDGE_EXIT}" != "0" ]; then
+            exit "${JUDGE_EXIT}"
+          fi

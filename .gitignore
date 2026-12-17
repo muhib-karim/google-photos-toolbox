@@ -10,3 +10,8 @@ rust/*/pkg/
 rust/*/pkg-node/
 rust/*/pkg-web/
 rust/**/*.wasm
+qa-agent/node_modules/
+qa-agent/artifacts/
+qa-agent/.e2e/
+collected-artifacts/
+final-report/
