@@ -49,6 +49,18 @@ export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs?: Reco
 export const svgIcon = (pathD: string, size = 18, viewBox = '0 0 24 24'): SVGSVGElement =>
   svgEl('svg', { width: size, height: size, viewBox, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' }, svgEl('path', { d: pathD }));
 
+export const brandLogoSvg = (size = 24): SVGSVGElement =>
+  svgEl('svg', { width: size, height: size, viewBox: '0 0 128 128', 'aria-hidden': 'true', focusable: 'false' },
+    svgEl('rect', { x: 6, y: 6, width: 116, height: 116, rx: 28, fill: '#0f172a', stroke: '#334155', 'stroke-width': 3 }),
+    svgEl('ellipse', { cx: 64, cy: 36, rx: 18, ry: 22, fill: '#3b82f6' }),
+    svgEl('ellipse', { cx: 92, cy: 64, rx: 22, ry: 18, fill: '#10b981' }),
+    svgEl('ellipse', { cx: 64, cy: 92, rx: 18, ry: 22, fill: '#f59e0b' }),
+    svgEl('ellipse', { cx: 36, cy: 64, rx: 22, ry: 18, fill: '#f43f5e' }),
+    svgEl('circle', { cx: 64, cy: 64, r: 18, fill: '#0b1120' }),
+    svgEl('circle', { cx: 64, cy: 64, r: 13.5, fill: 'none', stroke: '#f8fafc', 'stroke-width': 3.5 }),
+    svgEl('circle', { cx: 64, cy: 64, r: 4.5, fill: '#60a5fa' })
+  );
+
 export const clearChildren = (node: Element): void => node.replaceChildren();
 
 export function btn(children: ElChild | ElChild[], onClick?: () => void, attrs?: Record<string, ElAttrValue>, variant = ''): HTMLButtonElement {
@@ -106,7 +118,6 @@ export function formatDate(ms?: number): string {
 }
 
 export const ICONS = {
-  toolbox: 'M20 6h-4V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H4c-1.11 0-2 .89-2 2v11c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-10-2h4v2h-4V4zm10 15H4v-5h5v2h6v-2h5v5zm0-7H4V8h16v4z',
   dashboard: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
   filter: 'M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z',
   actions: 'M7 2v11h3v9l7-12h-4l4-8z',
