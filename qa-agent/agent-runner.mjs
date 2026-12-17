@@ -362,7 +362,14 @@ async function executeBrowserAction({
       onOffOriginBlocked?.();
       return `Blocked off-origin navigation (${resolved}) — staying within app under test`;
     }
-    await page.goto(resolved, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+    const resp = await page.goto(resolved, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+    if (resp && resp.status() === 404 && persona.surface === 'web-showcase' && baseDocsUrl) {
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 10_000 }).catch(async () => {
+        await page.goto(baseDocsUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+      });
+      await ensureImmediateOverrides(page, persona);
+      return `404 Not Found for ${raw} (returned to Showcase; click visible controls instead of inventing URLs)`;
+    }
     await ensureImmediateOverrides(page, persona);
     await page.waitForTimeout(450);
     return `Navigated to ${resolved}`;
