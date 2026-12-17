@@ -20,7 +20,7 @@ import { DateRestorerPanel, type DateRestoreCanaryComparison } from './component
 import { PreviewGrid } from './components/preview-grid';
 import { ProToolsPanel, type MigrationActionFormat, type MigrationExportSummary } from './components/pro-tools-panel';
 import { StorageDashboard } from './components/storage-dashboard';
-import { badge, banner, btn, card, checkRow, clearChildren, el, field, formatBytes, grid, hdr, ICONS, row, selectEl, sub, svgIcon } from './dom-helpers';
+import { badge, banner, brandLogoSvg, btn, card, checkRow, clearChildren, el, field, formatBytes, grid, hdr, ICONS, row, selectEl, sub, svgIcon } from './dom-helpers';
 import { RingLog } from './ring-log';
 import { TOOLBOX_CSS } from './styles';
 
@@ -417,7 +417,7 @@ export class ToolboxApp {
 
   private buildFab(): HTMLButtonElement {
     const fab = el('button', { id: 'gptb-fab', type: 'button', 'aria-label': 'Open Google Photos Toolbox', title: 'Open Google Photos Toolbox' },
-      el('span', { className: 'gptb-fab-dot' }), svgIcon(ICONS.toolbox, 17), el('span', undefined, 'Toolbox'));
+      brandLogoSvg(20), el('span', undefined, 'Toolbox'), el('span', { className: 'gptb-fab-dot' }));
     let drag = false, moved = false, sx = 0, sy = 0, ol = 0, ot = 0;
     fab.addEventListener('pointerdown', (ev: PointerEvent) => {
       drag = true; moved = false; sx = ev.clientX; sy = ev.clientY;
@@ -448,7 +448,7 @@ export class ToolboxApp {
 
     const header = el('header', { className: 'gptb-header' },
       el('div', { className: 'gptb-brand' },
-        el('div', { className: 'gptb-brand-icon' }, svgIcon(ICONS.toolbox, 19)),
+        el('div', { className: 'gptb-brand-icon' }, brandLogoSvg(32)),
         el('div', { className: 'gptb-truncate' },
           row(el('span', { className: 'gptb-brand-title' }, 'Google Photos Toolbox'), badge(`v${this.options.version}`), this.options.demoMode ? badge('DEMO', 'warn') : null),
           el('div', { className: 'gptb-brand-meta' }, this.resolveCurrentAccount())
@@ -879,7 +879,7 @@ export class ToolboxApp {
   private injectNavbarButtonIfPresent(): void {
     const navbar = document.querySelector('.J3TAe, .c9yG5b');
     if (!navbar || document.getElementById('gptb-nav-btn')) return;
-    const b = el('button', { id: 'gptb-nav-btn', type: 'button', title: 'Open Google Photos Toolbox', 'aria-label': 'Open Google Photos Toolbox' }, svgIcon(ICONS.toolbox, 20));
+    const b = el('button', { id: 'gptb-nav-btn', type: 'button', title: 'Open Google Photos Toolbox', 'aria-label': 'Open Google Photos Toolbox' }, brandLogoSvg(24));
     Object.assign(b.style, { background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: '44px', minHeight: '44px', borderRadius: '999px' });
     b.addEventListener('click', () => this.toggle());
     navbar.appendChild(b); this.navButtonInjected = b;

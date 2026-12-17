@@ -15,8 +15,11 @@ description: >
 Google Photos Toolbox is a client-side media indexing, deduplication, and bulk
 organization workbench for libraries scaling from 50,000 to 500,000+ items. Its
 **Optical Obsidian** visual system unites the GitHub Pages showcase (`docs/index.html`),
-Privacy Policy (`docs/privacy.html`), and browser extension popup
-(`src/platforms/extension-chromium/popup.html`) around one coherent identity:
+Privacy Policy (`docs/privacy.html`), extension popup
+(`src/platforms/extension-chromium/popup.html`), and Shadow DOM drawer/FAB
+(`src/ui/styles.ts`, `src/ui/app.ts`, `src/ui/dom-helpers.ts`, including the 2px
+spectrum drawer rim and 4-petal chromatic aperture brand mark) around one coherent
+identity:
 
 - **Signature 4-Petal Chromatic Aperture Mark**: Restored `docs/assets/brand/logo.svg`
   (cobalt, emerald, amber, rose petals orbiting a precision darkroom lens hub) used in
