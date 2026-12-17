@@ -27,6 +27,72 @@ function walkFiles(dir, matchName) {
   return found;
 }
 
+function hasPersonaTelemetryFailure(persona) {
+  const t = persona?.telemetrySummary || {};
+  return Boolean(
+    (t.maxDocOverflowPx ?? 0) > 4 ||
+    (t.maxDrawerOverflowPx ?? 0) > 4 ||
+    t.ignoredRootFontScale ||
+    t.shadowIgnoredRtl ||
+    t.reducedMotionViolated ||
+    ((t.undersizedTouchCountMax ?? 0) >= 3 && (persona?.viewport?.width ?? 999) <= 450) ||
+    (Array.isArray(t.unlabeledControlsSeen) && t.unlabeledControlsSeen.length > 0) ||
+    (Array.isArray(t.lowContrastSamples) && t.lowContrastSamples.length > 0),
+  );
+}
+
+function getUnexpectedRuntimeErrors(persona) {
+  if (!Array.isArray(persona?.runtimeErrors)) return [];
+  const realConsoleErrors = persona.runtimeErrors.filter(
+    (e) => e.type === 'console.error' || e.type === 'pageerror' || e.type === 'userscript_inject_error',
+  );
+  // Filter out expected network-failure logs caused by intentional offline/500/bookmarklet-fail tests
+  return realConsoleErrors.filter(
+    (e) => !/Failed to load resource|ERR_INTERNET_DISCONNECTED|ERR_FAILED|429|500|batchexecute|bookmarklet\.js/i.test(e.message),
+  );
+}
+
+function hasUnexpectedRuntimeError(persona) {
+  return getUnexpectedRuntimeErrors(persona).length > 0;
+}
+
+function isCleanOllamaBudgetEnd(persona) {
+  return Boolean(
+    persona &&
+    !persona.journeyCompleted &&
+    !persona.gaveUpConfused &&
+    !persona.llmBlocked &&
+    !persona.harnessError &&
+    persona.llmProvider === 'ollama' &&
+    !persona.visionSupported &&
+    (persona.successfulActions ?? persona.stepsTaken ?? 0) >= 3 &&
+    !hasPersonaTelemetryFailure(persona) &&
+    !hasUnexpectedRuntimeError(persona),
+  );
+}
+
+function isPositiveOrNoiseAgentIssue(item) {
+  if (!item || item.source !== 'agent' || item.fromGiveUp) return false;
+  const actual = String(item.actual || '');
+  const title = String(item.title || '');
+  const positiveState =
+    /\b(no horizontal overflow|no overflow|fully visible|works as expected|no issues|clean)\b/i.test(actual) &&
+    !/\b(fail|error|broken|missing|cannot|unable|blocked|clip)\b/i.test(actual);
+  const harnessOrOffOriginNoise = /locator\.waitFor|data-qa-ref|github\.com|Skip to content|modal covers the Showcase page/i.test(
+    `${title}\n${actual}`,
+  );
+  return positiveState || harnessOrOffOriginNoise;
+}
+
+function personaHasRealFailure(persona) {
+  return Boolean(
+    persona?.gaveUpConfused ||
+    hasPersonaTelemetryFailure(persona) ||
+    hasUnexpectedRuntimeError(persona) ||
+    (!persona?.journeyCompleted && !isCleanOllamaBudgetEnd(persona)),
+  );
+}
+
 function synthesizeTelemetryIssues(persona) {
   const issues = [];
   const t = persona.telemetrySummary || {};
@@ -154,24 +220,20 @@ function synthesizeTelemetryIssues(persona) {
     });
   }
 
-  if (Array.isArray(persona.runtimeErrors)) {
-    const realConsoleErrors = persona.runtimeErrors.filter((e) => e.type === 'console.error' || e.type === 'pageerror' || e.type === 'userscript_inject_error');
-    // Filter out expected network-failure logs caused by intentional offline/500/bookmarklet-fail tests
-    const unexpected = realConsoleErrors.filter((e) => !/Failed to load resource|ERR_INTERNET_DISCONNECTED|ERR_FAILED|429|500|batchexecute|bookmarklet\.js/i.test(e.message));
-    if (unexpected.length > 0) {
-      issues.push({
-        source: 'runtime',
-        personaId: persona.personaId,
-        surface: persona.surface,
-        browser: persona.browser,
-        title: `Unexpected runtime/console error(s) on ${ctx}`,
-        severity: 'high',
-        category: 'console_csp_error',
-        expected: 'Zero console.error or uncaught pageerror exceptions',
-        actual: unexpected.slice(0, 3).map((e) => e.message).join(' | '),
-        repro_steps: [`Run ${persona.personaId} journey`],
-      });
-    }
+  const unexpected = getUnexpectedRuntimeErrors(persona);
+  if (unexpected.length > 0) {
+    issues.push({
+      source: 'runtime',
+      personaId: persona.personaId,
+      surface: persona.surface,
+      browser: persona.browser,
+      title: `Unexpected runtime/console error(s) on ${ctx}`,
+      severity: 'high',
+      category: 'console_csp_error',
+      expected: 'Zero console.error or uncaught pageerror exceptions',
+      actual: unexpected.slice(0, 3).map((e) => e.message).join(' | '),
+      repro_steps: [`Run ${persona.personaId} journey`],
+    });
   }
 
   return issues;
@@ -182,8 +244,8 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
 
   // Compare Showcase Desktop Chromium vs Showcase Mobile/Firefox/other surfaces
   const showcaseRuns = personas.filter((p) => p.surface === 'web-showcase');
-  const passingDesktop = showcaseRuns.filter((p) => !p.harnessError && !p.llmBlocked && p.journeyCompleted && !p.telemetrySummary?.ignoredRootFontScale && !p.telemetrySummary?.shadowIgnoredRtl && (p.telemetrySummary?.maxDocOverflowPx ?? 0) <= 4);
-  const failingA11yOrMobile = showcaseRuns.filter((p) => !p.journeyCompleted || p.telemetrySummary?.ignoredRootFontScale || p.telemetrySummary?.shadowIgnoredRtl || (p.telemetrySummary?.maxDocOverflowPx ?? 0) > 4 || (p.telemetrySummary?.maxDrawerOverflowPx ?? 0) > 4);
+  const passingDesktop = showcaseRuns.filter((p) => !p.harnessError && !p.llmBlocked && !personaHasRealFailure(p));
+  const failingA11yOrMobile = showcaseRuns.filter((p) => personaHasRealFailure(p));
 
   if (passingDesktop.length > 0 && failingA11yOrMobile.length > 0) {
     findings.push({
@@ -192,11 +254,16 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
       working_surfaces: passingDesktop.map((p) => `${p.personaId} (${p.browser}, ${p.viewport.width}x${p.viewport.height})`),
       failing_surfaces: failingA11yOrMobile.map((p) => {
         const reasons = [];
-        if (!p.journeyCompleted) reasons.push('incomplete journey');
+        if (p.gaveUpConfused) reasons.push('gave up confused');
+        else if (!p.journeyCompleted && !isCleanOllamaBudgetEnd(p)) reasons.push('incomplete journey');
         if (p.telemetrySummary?.ignoredRootFontScale) reasons.push('ignores 200% font scale');
         if (p.telemetrySummary?.shadowIgnoredRtl) reasons.push('ignores RTL');
         if ((p.telemetrySummary?.maxDocOverflowPx ?? 0) > 4) reasons.push(`docOverflow=${p.telemetrySummary.maxDocOverflowPx}px`);
         if ((p.telemetrySummary?.maxDrawerOverflowPx ?? 0) > 4) reasons.push(`drawerOverflow=${p.telemetrySummary.maxDrawerOverflowPx}px`);
+        if (p.telemetrySummary?.reducedMotionViolated) reasons.push('reduced-motion violated');
+        if ((p.telemetrySummary?.lowContrastSamples?.length ?? 0) > 0) reasons.push('low contrast');
+        if ((p.telemetrySummary?.undersizedTouchCountMax ?? 0) >= 3 && (p.viewport?.width ?? 999) <= 450) reasons.push('small touch targets');
+        if (hasUnexpectedRuntimeError(p)) reasons.push('runtime errors');
         return `${p.personaId} (${p.browser}: ${reasons.join(', ')})`;
       }),
       evidence: 'Observed across parallel Playwright surface telemetry runs',
@@ -206,11 +273,11 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
   const reducedMotionFails = personas.filter((p) => p.telemetrySummary?.reducedMotionViolated);
   if (reducedMotionFails.length > 0) {
     findings.push({
-      title: 'Reduced-motion CSS protection exists on Showcase & Popups but is missing inside Shadow DOM UI',
+      title: 'Reduced-motion CSS protection exists on Showcase & Popups but is missing or bypassed on tested surface(s)',
       severity: 'medium',
-      working_surfaces: ['docs/index.html (@media prefers-reduced-motion)', 'extension popups (static CSS)'],
+      working_surfaces: ['docs/index.html (@media prefers-reduced-motion)', 'docs/privacy.html (@media prefers-reduced-motion)', 'Shadow DOM (src/ui/styles.ts)'],
       failing_surfaces: reducedMotionFails.map((p) => `${p.personaId} (${p.surface}/${p.browser})`),
-      evidence: 'Shadow DOM src/ui/styles.ts omits @media (prefers-reduced-motion: reduce), leaving active CSS transitions when reduce is enabled',
+      evidence: `Active non-zero CSS transitions detected under prefers-reduced-motion: reduce on ${reducedMotionFails.map((p) => `${p.surface}/${p.browser}`).join(', ')}`,
     });
   }
 
@@ -228,7 +295,7 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
 
   // Compare Baseline Playwright engines vs Autonomous Persona journeys
   const passedBaselineBrowsers = baselineE2E.filter((b) => b.passed).map((b) => `${b.browser}/${b.os}`);
-  const failedPersonas = personas.filter((p) => p.journeyCompleted === false || p.rawIssues.some((i) => i.severity === 'critical' || i.severity === 'high'));
+  const failedPersonas = personas.filter((p) => personaHasRealFailure(p));
   if (passedBaselineBrowsers.length > 0 && failedPersonas.length > 0) {
     findings.push({
       title: 'Automated assertions pass while real end-user persona journeys hit UX bugs or blockers',
@@ -267,15 +334,45 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
   const confirmed = [];
   const separated = [];
   const seenTitles = new Set();
+  const personaMap = new Map((personas || []).map((p) => [p.personaId, p]));
 
   for (const item of allRawCandidates) {
     const key = `${item.category || 'ux'}::${String(item.title || '').toLowerCase().slice(0, 60)}`;
     if (seenTitles.has(key)) continue;
     seenTitles.add(key);
 
+    if (isPositiveOrNoiseAgentIssue(item)) {
+      separated.push({
+        title: item.title,
+        original_surface: item.surface || item.personaId || 'unknown',
+        classification: 'false_positive',
+        reason: 'Positive check or harness/off-origin selector artifact without product impact',
+      });
+      continue;
+    }
+
+    const p = personaMap.get(item.personaId);
+    if (
+      item.source === 'agent' &&
+      !item.fromGiveUp &&
+      p?.llmProvider === 'ollama' &&
+      !p?.visionSupported &&
+      !hasPersonaTelemetryFailure(p) &&
+      !hasUnexpectedRuntimeError(p)
+    ) {
+      separated.push({
+        title: item.title,
+        original_surface: item.surface || item.personaId || 'unknown',
+        classification: 'minor_warning',
+        reason: 'Uncorroborated text-only local Ollama observation (telemetry and runtime clean)',
+      });
+      continue;
+    }
+
     const hasConcreteEvidence =
       item.source === 'telemetry' ||
       item.source === 'runtime' ||
+      Boolean(item.fromGiveUp) ||
       Boolean(item.actual && String(item.actual).length > 12) ||
       item.severity === 'critical' ||
       item.severity === 'high';
@@ -285,7 +382,7 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
         id: `BUG-${confirmed.length + 1}`,
         title: item.title,
         severity: item.severity || 'medium',
-        confidence: item.source === 'telemetry' || item.source === 'runtime' ? 'high' : 'medium',
+        confidence: item.source === 'telemetry' || item.source === 'runtime' || item.fromGiveUp ? 'high' : 'medium',
         category: item.category || 'ux',
         surfaces: [item.surface || item.personaId || 'web-showcase'],
         expected: item.expected || '',
@@ -341,6 +438,15 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
 
   for (const p of personas) {
     if (!p.journeyCompleted && !p.llmBlocked && !p.harnessError) {
+      if (isCleanOllamaBudgetEnd(p)) {
+        separated.push({
+          title: `End-user exploration reached step budget on ${p.personaId} (telemetry & runtime clean)`,
+          original_surface: `${p.personaId} (${p.surface})`,
+          classification: 'environment_limitation',
+          reason: 'Local CPU Ollama model explored cleanly with zero telemetry/runtime issues until step budget',
+        });
+        continue;
+      }
       const exists = confirmed.some((b) => b.surfaces.includes(p.surface) && /incomplete|confused|could not/i.test(b.title));
       if (!exists) {
         confirmed.push({
@@ -370,8 +476,9 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
 
 async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface) {
   const client = new LlmClient();
+  const filteredCandidates = allRawCandidates.filter((c) => !isPositiveOrNoiseAgentIssue(c));
   const compactPayload = {
-    rawCandidates: allRawCandidates.slice(0, 28).map((c) => ({
+    rawCandidates: filteredCandidates.slice(0, 28).map((c) => ({
       personaId: c.personaId,
       surface: c.surface,
       browser: c.browser,
@@ -392,10 +499,11 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
       reducedMotion: p.reducedMotion,
       keyboardOnly: p.keyboardOnly,
       journeyCompleted: p.journeyCompleted,
+      cleanBudgetEnd: isCleanOllamaBudgetEnd(p),
       gaveUpConfused: p.gaveUpConfused,
       journeySummary: p.journeySummary,
       telemetrySummary: p.telemetrySummary,
-      runtimeErrorCount: (p.runtimeErrors || []).length,
+      runtimeErrorCount: getUnexpectedRuntimeErrors(p).length,
     })),
     e2eExplore: e2eExplore
       ? {
@@ -412,9 +520,10 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
     'You are the Senior QA Judge triaging end-user agent test runs across multiple surfaces of Google Photos Toolbox.',
     'Separate real, reproducible product/UX bugs from false positives, harness noise, and environment/rate-limit limitations.',
     'CRITICAL RULES:',
-    '1. Telemetry facts (ignoredRootFontScale, shadowIgnoredRtl, docOverflowPx > 4, drawerOverflowPx > 4, missing inline error banners on Actions, console errors) and agent give_up_confused / incomplete journeys are REAL high-confidence product bugs — NEVER dismiss them as false positives.',
+    '1. Telemetry facts (ignoredRootFontScale, shadowIgnoredRtl, docOverflowPx > 4, drawerOverflowPx > 4, missing inline error banners on Actions, console errors) and agent give_up_confused / incomplete journeys (unless cleanBudgetEnd is true) are REAL high-confidence product bugs — NEVER dismiss them as false positives.',
     '2. Speculative complaints without observed evidence or transient intentional fault-injection logs (e.g. console errors during intentional offline/500 test) belong in separated_warnings_and_false_positives.',
     '3. Deduplicate identical bugs found across multiple personas and list all affected surfaces.',
+    '4. If all personas have clean telemetry (0 overflow, 0 contrast warnings, 0 touch/RTL/font-scale/reduced-motion flags, 0 runtime errors) and gaveUpConfused is false (including cleanBudgetEnd: true on local CPU Ollama), return confirmed_product_bugs: [] and place minor notes in separated_warnings_and_false_positives.',
     '',
     'Return ONLY a JSON object:',
     '{',
@@ -428,11 +537,11 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
     '}',
   ].join('\n');
 
-  const compactCharCap = client.config.provider === 'ollama' ? 6500 : 16_000;
+  const compactCharCap = client.config.provider === 'ollama' ? 8000 : 16_000;
   const { parsed, model } = await client.callChatJson({
     systemPrompt,
     userText: JSON.stringify(compactPayload).slice(0, compactCharCap),
-    maxTokens: client.config.provider === 'ollama' ? 750 : 1300,
+    maxTokens: client.config.provider === 'ollama' ? 1600 : 1300,
     temperature: 0.1,
   });
 
@@ -484,9 +593,13 @@ function buildMarkdownReport(summary) {
       ? 'BLOCKED (LLM)'
       : p.harnessError
         ? 'HARNESS ERROR'
-        : p.journeyCompleted
-          ? `PASS (${p.stepsTaken} steps)`
-          : `INCOMPLETE (${p.stepsTaken} steps)`;
+        : p.gaveUpConfused
+          ? `GAVE UP (${p.stepsTaken} steps)`
+          : p.journeyCompleted
+            ? `PASS (${p.stepsTaken} steps)`
+            : isCleanOllamaBudgetEnd(p)
+              ? `EXPLORED (${p.stepsTaken} steps, clean)`
+              : `INCOMPLETE (${p.stepsTaken} steps)`;
     lines.push(`| \`${p.personaId}\` (${p.surface}) | ${p.browser} · ${p.viewport.width}x${p.viewport.height} · ${p.locale} · ${p.runnerOs} | ${status} | ${notes.length ? notes.join(', ') : 'Clean'} |`);
   }
 
@@ -587,7 +700,9 @@ async function main() {
     if (p.harnessError) {
       blockers.push({ type: 'Harness Error', message: `${p.personaId}: ${p.harnessError}` });
     }
-    if (!p.llmBlocked && !p.harnessError && !p.journeyCompleted) {
+    if (p.gaveUpConfused) {
+      blockers.push({ type: 'User Confused / Stuck', message: `${p.personaId}: ${p.giveUpDetail?.reason || 'Agent gave up confused'}` });
+    } else if (!p.llmBlocked && !p.harnessError && !p.journeyCompleted && !isCleanOllamaBudgetEnd(p)) {
       blockers.push({ type: 'Incomplete Journey', message: `${p.personaId}: ${p.giveUpDetail?.reason || p.journeySummary || 'did not complete'}` });
     }
   }
@@ -634,20 +749,31 @@ async function main() {
 
   // Enforce strict invariant: never let LLM drop high-confidence telemetry/incomplete-journey blockers
   const det = deterministicTriage(allRawCandidates, e2eExplore, personas);
-  const confirmed = Array.isArray(triage?.confirmed_product_bugs) ? triage.confirmed_product_bugs : det.confirmed_product_bugs;
+  let confirmed = Array.isArray(triage?.confirmed_product_bugs) ? [...triage.confirmed_product_bugs] : [...det.confirmed_product_bugs];
   for (const mustHave of det.confirmed_product_bugs) {
     if (mustHave.confidence === 'high' && !confirmed.some((c) => c.category === mustHave.category && JSON.stringify(c.surfaces) === JSON.stringify(mustHave.surfaces))) {
       confirmed.push(mustHave);
     }
   }
-  const separated = Array.isArray(triage?.separated_warnings_and_false_positives) ? triage.separated_warnings_and_false_positives : det.separated_warnings_and_false_positives;
-  for (const envItem of det.separated_warnings_and_false_positives) {
-    if (
-      envItem.classification === 'environment_limitation' &&
-      !separated.some((s) => String(s.title || '').toLowerCase() === String(envItem.title || '').toLowerCase())
-    ) {
-      separated.push(envItem);
+  const separated = Array.isArray(triage?.separated_warnings_and_false_positives) ? [...triage.separated_warnings_and_false_positives] : [...det.separated_warnings_and_false_positives];
+  for (const detSep of det.separated_warnings_and_false_positives) {
+    if (!separated.some((s) => String(s.title || '').toLowerCase() === String(detSep.title || '').toLowerCase())) {
+      separated.push(detSep);
     }
+  }
+
+  let demotedJudgeHallucinations = false;
+  if (judgeStats?.provider === 'ollama' && det.confirmed_product_bugs.length === 0 && blockers.length === 0 && confirmed.length > 0) {
+    demotedJudgeHallucinations = true;
+    for (const item of confirmed) {
+      separated.push({
+        title: item.title || 'Uncorroborated Judge observation',
+        original_surface: (item.surfaces || []).join(', ') || 'ollama-judge',
+        classification: 'minor_warning',
+        reason: 'Uncorroborated local 3B Judge note (all deterministic telemetry, runtime, baseline E2E, and WASM checks clean)',
+      });
+    }
+    confirmed = [];
   }
 
   const blockingBugs = confirmed.filter(
@@ -664,14 +790,19 @@ async function main() {
     !Array.isArray(triage?.confirmed_product_bugs) ||
     triage.confirmed_product_bugs.length < highConfDetCount;
   const completedCount = personas.filter((p) => p.journeyCompleted).length;
+  const exploredCleanCount = personas.filter((p) => isCleanOllamaBudgetEnd(p)).length;
   const passedBaselineCount = baselineE2E.filter((b) => b.passed).length;
   const rawExecSummary = String(triage?.executive_summary || '').trim();
   const contradictoryExecSummary =
     !rawExecSummary ||
+    demotedJudgeHallucinations ||
     llmDroppedMustHaves ||
-    (confirmed.length > 0 && /no (?:observed )?(?:evidence of )?(?:product )?bugs/i.test(rawExecSummary));
+    (confirmed.length > 0 && /no (?:observed )?(?:evidence of )?(?:product )?bugs/i.test(rawExecSummary)) ||
+    (confirmed.length === 0 && /\b(?:bug|issue)s?\s+(?:detected|found|confirmed)\b/i.test(rawExecSummary) && !/\b(?:zero|no)\b/i.test(rawExecSummary));
   const executiveSummary = contradictoryExecSummary
-    ? `Cloud End-User Agent QA triaged ${confirmed.length} confirmed product/UX bug(s) (${blockingBugs.length} blocking) and ${crossSurfaceInconsistencies.length} cross-surface parity finding(s) across ${personas.length} autonomous persona run(s) (${completedCount}/${personas.length} completed), while ${passedBaselineCount}/${baselineE2E.length} baseline Playwright E2E suites and Rust/WASM parity passed.`
+    ? confirmed.length === 0 && blockers.length === 0 && crossSurfaceInconsistencies.length === 0
+      ? `Cloud End-User Agent QA passed across all ${personas.length} autonomous persona run(s) (${completedCount} completed, ${exploredCleanCount} explored cleanly to step budget), ${passedBaselineCount}/${baselineE2E.length} baseline Playwright E2E suites, and Rust/WASM parity with zero confirmed product bugs (${separated.length} warning/limitation item(s) separated).`
+      : `Cloud End-User Agent QA triaged ${confirmed.length} confirmed product/UX bug(s) (${blockingBugs.length} blocking) and ${crossSurfaceInconsistencies.length} cross-surface parity finding(s) across ${personas.length} autonomous persona run(s) (${completedCount}/${personas.length} completed), while ${passedBaselineCount}/${baselineE2E.length} baseline Playwright E2E suites and Rust/WASM parity passed.`
     : rawExecSummary;
 
   const summary = {

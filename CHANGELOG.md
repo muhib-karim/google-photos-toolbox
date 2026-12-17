@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Cloud-Only Autonomous End-User Agent QA Layer ([`.github/workflows/cloud-ux-qa.yml`](.github/workflows/cloud-ux-qa.yml), [`qa-agent/`](qa-agent/README.md))**: Multi-browser autonomous persona journeys across Showcase, Chrome MV3, Firefox `world: "MAIN"`, Userscript, and 1-Tap Bookmarklet (`agent-runner.mjs`, `observer.mjs`, `surfaces.mjs`, `personas.mjs`, `llm-client.mjs`, `run-e2e-explore.mjs`, `judge.mjs`), with zero-secret Cloud-Runner Ollama (`qwen2.5:3b` / `qwen2.5:1.5b`) and optional BYOK vision/LLM support, paired with 4× Playwright baseline suites, optional Rust/WASM parity, and sticky PR triage gating.
+
+### Fixed
+- **WCAG AA Dark & Light Contrast (`src/ui/styles.ts`, `docs/index.html`, `docs/privacy.html`, `src/platforms/extension-chromium/popup.html`)**: Updated semantic foreground, muted, soft, and accent tokens so all UI text, badges, banners, and focus indicators pass `>= 4.5:1` normal / `>= 3.0:1` large contrast.
+- **200% Text Scaling, Reduced Motion & RTL Layout (`src/ui/styles.ts`, `src/platforms/entry-demo.ts`, `docs/privacy.html`)**: Converted Shadow DOM typography from fixed `px` to `rem`/`inherit`, added `@media (prefers-reduced-motion: reduce)` inside Shadow DOM and `docs/privacy.html`, adopted logical RTL properties (`border-inline-end`, `margin-inline-start`, `text-align: start`), and applied single-column Mobile Sheet Preview layout (`gptb-mobile-preview`) cleanly at 200% font scaling.
+- **Mobile Touch Targets (`docs/index.html`, `docs/privacy.html`)**: Enforced `>= 40–44px` coarse-pointer / mobile (`<= 767px`) tap targets and URL wrapping.
+- **QA Harness & Judge Hardening (`qa-agent/`)**: Enforced in-scope URL isolation (`isInScopeUrl`), full-control a11y telemetry auditing, stale `data-qa-ref` recovery after Shadow DOM re-renders, async `waitForDrawerIdle`, `minStepsBeforeFinish`, and strict separation of false-positive/off-origin noise vs real UX regressions.
+
+---
+
 ## [3.0.0] - 2026-12-16
 
 ### Added — Columnar Bitset Core, Transferable Workers, IDB v2 & 3 New Pro Pillars (500k Scale)

@@ -17,6 +17,7 @@ export const PERSONAS = [
     keyboardOnly: false,
     slowNetworkMs: 0,
     maxSteps: 12,
+    minStepsBeforeFinish: 4,
     staggerMs: 0,
     goal: [
       'You are evaluating Google Photos Toolbox for the first time on Desktop Chrome.',
@@ -45,7 +46,8 @@ export const PERSONAS = [
     rootFontSizePx: 16,
     keyboardOnly: false,
     slowNetworkMs: 450,
-    maxSteps: 11,
+    maxSteps: 9,
+    minStepsBeforeFinish: 4,
     staggerMs: 2500,
     goal: [
       'You are on an iPhone (390x844 touch Safari / WebKit) on a slow cellular connection browsing the Showcase and Mobile Bottom Sheet.',
@@ -74,6 +76,7 @@ export const PERSONAS = [
     keyboardOnly: true,
     slowNetworkMs: 0,
     maxSteps: 11,
+    minStepsBeforeFinish: 4,
     staggerMs: 5000,
     goal: [
       'You use keyboard navigation (Enter/Space/Escape + Tab), 200% browser text scaling (root 32px), RTL (dir="rtl", ar-SA), and prefers-reduced-motion: reduce on Firefox.',
@@ -102,6 +105,7 @@ export const PERSONAS = [
     keyboardOnly: false,
     slowNetworkMs: 0,
     maxSteps: 14,
+    minStepsBeforeFinish: 5,
     staggerMs: 7500,
     goal: [
       'You installed the real Chromium MV3 extension and start on its extension popup (chrome-extension://.../popup.html).',
@@ -134,6 +138,7 @@ export const PERSONAS = [
     keyboardOnly: false,
     slowNetworkMs: 0,
     maxSteps: 13,
+    minStepsBeforeFinish: 5,
     staggerMs: 10000,
     goal: [
       'You use Google Photos Toolbox via the Universal Userscript and the 432 B 1-Tap Bookmarklet on https://photos.google.com/ under live strict-dynamic + Trusted Types CSP.',

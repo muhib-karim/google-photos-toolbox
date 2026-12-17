@@ -27,6 +27,9 @@
   <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/codeql.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/codeql.yml?branch=main&style=flat-square&label=CodeQL" alt="CodeQL Status" />
   </a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/cloud-ux-qa.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/cloud-ux-qa.yml?branch=main&style=flat-square&label=Cloud%20Agent%20QA" alt="Cloud Agent QA Status" />
+  </a>
   <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest">
     <img src="https://img.shields.io/github/v/release/muhib-karim/google-photos-toolbox?style=flat-square&color=34d399" alt="Latest Release" />
   </a>
@@ -265,6 +268,7 @@ console.log(sim.totalMatchedItems, sim.totalReclaimableBytes);
 - **[Chrome Web Store & Firefox AMO Pack (`docs/CHROME_WEB_STORE.md`)](docs/CHROME_WEB_STORE.md)** — Complete store listing, permission justifications, promo assets & reviewer guide
 - **[Privacy Policy (`docs/PRIVACY_POLICY.md`)](docs/PRIVACY_POLICY.md)** — Hosted at [privacy.html](https://muhib-karim.github.io/google-photos-toolbox/privacy.html) (zero data collection)
 - **[ISTQB Master Test Plan (`docs/TEST_PLAN.md`)](docs/TEST_PLAN.md)** — ISO/IEC/IEEE 29119 Traceability Matrix (`REQ-01..REQ-28`) & safety invariants
+- **[Cloud End-User Agent QA Harness (`qa-agent/README.md`)](qa-agent/README.md)** — Autonomous multi-browser persona matrix, zero-secret Ollama setup, UX telemetry & Judge release gate
 - **[Troubleshooting & FAQ (`docs/TROUBLESHOOTING.md`)](docs/TROUBLESHOOTING.md)** · **[Architecture (`ARCHITECTURE.md`)](ARCHITECTURE.md)** · **[Security Policy (`SECURITY.md`)](SECURITY.md)** · **[Contributing (`CONTRIBUTING.md`)](CONTRIBUTING.md)** · **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)**
 
 Requires **Node.js 22+** and **pnpm 11+**:
