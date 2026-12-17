@@ -13,14 +13,26 @@ export class LlmCredentialBlockerError extends Error {
 export function resolveLlmConfig() {
   const overrideModel = (process.env.QA_LLM_MODEL || '').trim();
 
+  if (process.env.QA_LLM_API_KEY && process.env.QA_LLM_BASE_URL) {
+    return {
+      provider: 'custom-openai-compatible',
+      baseURL: process.env.QA_LLM_BASE_URL.replace(/\/+$/, ''),
+      apiKey: process.env.QA_LLM_API_KEY,
+      models: [overrideModel || 'gpt-4.1-mini'],
+      supportsVision: process.env.QA_LLM_VISION !== 'false',
+      minIntervalMs: 500,
+      timeoutMs: 60_000,
+    };
+  }
   if (process.env.OPENAI_API_KEY) {
     return {
       provider: 'openai',
       baseURL: (process.env.QA_LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
       apiKey: process.env.OPENAI_API_KEY,
       models: overrideModel ? [overrideModel, 'gpt-4.1-mini'] : ['gpt-4.1-mini', 'gpt-4o-mini'],
-      isGitHubModels: false,
+      supportsVision: true,
       minIntervalMs: 600,
+      timeoutMs: 60_000,
     };
   }
   if (process.env.OPENROUTER_API_KEY) {
@@ -29,8 +41,9 @@ export function resolveLlmConfig() {
       baseURL: (process.env.QA_LLM_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
       apiKey: process.env.OPENROUTER_API_KEY,
       models: overrideModel ? [overrideModel, 'openai/gpt-4.1-mini'] : ['openai/gpt-4.1-mini', 'openai/gpt-4o-mini'],
-      isGitHubModels: false,
+      supportsVision: true,
       minIntervalMs: 600,
+      timeoutMs: 60_000,
     };
   }
   if (process.env.GEMINI_API_KEY) {
@@ -39,27 +52,26 @@ export function resolveLlmConfig() {
       baseURL: (process.env.QA_LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, ''),
       apiKey: process.env.GEMINI_API_KEY,
       models: overrideModel ? [overrideModel, 'gemini-2.5-flash'] : ['gemini-2.5-flash', 'gemini-2.0-flash'],
-      isGitHubModels: false,
+      supportsVision: true,
       minIntervalMs: 800,
+      timeoutMs: 60_000,
     };
   }
-  if (process.env.GITHUB_TOKEN) {
-    const defaults = ['openai/gpt-4.1-mini', 'openai/gpt-4o-mini', 'openai/gpt-4.1-nano'];
-    const models = overrideModel
-      ? [overrideModel, ...defaults.filter((m) => m !== overrideModel)]
-      : defaults;
+  if (process.env.OLLAMA_BASE_URL) {
+    const model = overrideModel || (process.env.OLLAMA_MODEL || 'qwen2.5:3b').trim();
     return {
-      provider: 'github-models',
-      baseURL: (process.env.QA_LLM_BASE_URL || 'https://models.github.ai/inference').replace(/\/+$/, ''),
-      apiKey: process.env.GITHUB_TOKEN,
-      models,
-      isGitHubModels: true,
-      minIntervalMs: 4200,
+      provider: 'ollama',
+      baseURL: process.env.OLLAMA_BASE_URL.replace(/\/+$/, ''),
+      apiKey: 'ollama',
+      models: [model],
+      supportsVision: false,
+      minIntervalMs: 100,
+      timeoutMs: 120_000,
     };
   }
 
   throw new LlmCredentialBlockerError(
-    'No cloud LLM credentials available (missing OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, and GITHUB_TOKEN).',
+    'No cloud LLM provider available: GitHub Models (models.github.ai) was retired on July 30, 2026, and neither a BYOK secret (OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, QA_LLM_API_KEY) nor a cloud-runner Ollama endpoint (OLLAMA_BASE_URL) is configured.',
     { status: 0, provider: 'none' },
   );
 }
@@ -91,6 +103,7 @@ export class LlmClient {
     this.stats = {
       provider: this.config.provider,
       modelsUsed: [],
+      supportsVision: this.config.supportsVision,
       calls: 0,
       promptTokens: 0,
       completionTokens: 0,
@@ -106,8 +119,7 @@ export class LlmClient {
   async waitForPacing() {
     const now = Date.now();
     const elapsed = now - this.lastCallAt;
-    const jitter = Math.floor(Math.random() * 600);
-    const waitMs = Math.max(0, this.config.minIntervalMs + jitter - elapsed);
+    const waitMs = Math.max(0, this.config.minIntervalMs - elapsed);
     if (waitMs > 0) await sleep(waitMs);
     this.lastCallAt = Date.now();
   }
@@ -119,11 +131,13 @@ export class LlmClient {
     maxTokens = 850,
     temperature = 0.2,
   }) {
-    let stripImage = !imageBase64Jpeg;
+    let stripImage = !this.config.supportsVision || !imageBase64Jpeg;
     let promptText = userText;
     let lastError = null;
+    const effectiveMaxTokens = this.config.provider === 'ollama' ? Math.min(maxTokens, 450) : maxTokens;
+    const effectiveTemp = this.config.provider === 'ollama' ? 0.1 : temperature;
 
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       await this.waitForPacing();
       const model = this.currentModel;
       if (!this.stats.modelsUsed.includes(model)) this.stats.modelsUsed.push(model);
@@ -148,8 +162,8 @@ export class LlmClient {
           { role: 'user', content: userContent },
         ],
         response_format: { type: 'json_object' },
-        temperature,
-        max_tokens: maxTokens,
+        temperature: effectiveTemp,
+        max_tokens: effectiveMaxTokens,
       };
 
       const endpoint = `${this.config.baseURL}/chat/completions`;
@@ -163,18 +177,26 @@ export class LlmClient {
             Authorization: `Bearer ${this.config.apiKey}`,
           },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(this.config.timeoutMs || 60_000),
         });
         bodyText = await res.text();
       } catch (err) {
         lastError = err;
-        await sleep(3000 + attempt * 2000);
+        await sleep(2500 + attempt * 1500);
         continue;
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status === 200 && (!contentType.includes('json') && (bodyText.trim() === 'OK' || bodyText.trim().startsWith('<')))) {
+        throw new LlmCredentialBlockerError(
+          `LLM endpoint ${endpoint} returned non-JSON HTTP 200 (${contentType || 'unknown'}): "${bodyText.trim().slice(0, 80)}". Endpoint appears retired or unconfigured.`,
+          { status: 200, provider: this.config.provider, detail: bodyText.slice(0, 200) },
+        );
       }
 
       if (res.status === 401 || res.status === 403) {
         throw new LlmCredentialBlockerError(
-          `LLM endpoint returned HTTP ${res.status} (${this.config.provider}, model=${model}). Check GITHUB_TOKEN 'models: read' permission or provider API key.`,
+          `LLM endpoint returned HTTP ${res.status} (${this.config.provider}, model=${model}). Check repository LLM API secret.`,
           { status: res.status, provider: this.config.provider, detail: bodyText.slice(0, 400) },
         );
       }
@@ -199,16 +221,9 @@ export class LlmClient {
       if (res.status === 429 || res.status >= 500) {
         this.stats.rateLimitRetries += 1;
         const retryHeader = Number.parseFloat(res.headers.get('retry-after') || '');
-        const isDailyQuota = /UserByModelByDay|daily|day/i.test(bodyText);
-        if (isDailyQuota && this.modelIndex + 1 < this.config.models.length) {
-          this.modelIndex += 1;
-          lastError = new Error(`Daily quota reached on ${model}; rotating to ${this.currentModel}`);
-          await sleep(1500);
-          continue;
-        }
         const backoffMs = Number.isFinite(retryHeader) && retryHeader > 0
-          ? Math.min(65_000, Math.round(retryHeader * 1000))
-          : Math.min(45_000, 4000 * (attempt + 1));
+          ? Math.min(60_000, Math.round(retryHeader * 1000))
+          : Math.min(30_000, 3000 * (attempt + 1));
         if (attempt >= 2 && this.modelIndex + 1 < this.config.models.length) {
           this.modelIndex += 1;
         }
@@ -240,7 +255,7 @@ export class LlmClient {
         return { parsed: extractJsonObject(content), model, visionUsed: !stripImage && Boolean(imageBase64Jpeg) };
       } catch (parseErr) {
         lastError = parseErr;
-        promptText = `${promptText}\n\nIMPORTANT: Your previous response was not valid JSON (${parseErr.message}). Return ONLY a single valid JSON object.`;
+        promptText = `${promptText}\n\nIMPORTANT: Return ONLY ONE valid JSON object (${parseErr.message}).`;
         stripImage = true;
       }
     }

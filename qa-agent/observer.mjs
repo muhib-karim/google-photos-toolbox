@@ -4,13 +4,14 @@ export async function captureObservation(page, options = {}) {
     expectedLargeText = false,
     expectedRtl = false,
     expectedReducedMotion = false,
+    maxControls = 55,
     takeScreenshot = true,
   } = options;
 
   let dom = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      dom = await page.evaluate(({ hasTouchArg, expectedLargeTextArg, expectedRtlArg, expectedReducedMotionArg }) => {
+      dom = await page.evaluate(({ hasTouchArg, expectedLargeTextArg, expectedRtlArg, expectedReducedMotionArg, maxControlsArg }) => {
         // Clear stale qa refs across document and open shadow roots
         const clearRefs = (root) => {
           for (const node of root.querySelectorAll('[data-qa-ref]')) {
@@ -105,7 +106,7 @@ export async function captureObservation(page, options = {}) {
         const controls = [];
         const seen = new Set();
         for (const { el, inShadow } of candidates) {
-          if (seen.has(el) || controls.length >= 55) continue;
+          if (seen.has(el) || controls.length >= maxControlsArg) continue;
           seen.add(el);
           const ref = `e${controls.length + 1}`;
           el.setAttribute('data-qa-ref', ref);
@@ -179,7 +180,16 @@ export async function captureObservation(page, options = {}) {
           ? Math.max(0, Math.round(drawer.scrollWidth - drawer.clientWidth), scrollArea ? Math.round(scrollArea.scrollWidth - scrollArea.clientWidth) : 0)
           : 0;
 
-        // Clipped controls / text overflow
+        // Clipped controls / text overflow (ignore intentional overflow-x: auto/scroll containers such as .tabs)
+        const hasScrollableXAncestor = (node) => {
+          let cur = node.parentElement;
+          while (cur && cur !== document.documentElement) {
+            const ox = getComputedStyle(cur).overflowX;
+            if ((ox === 'auto' || ox === 'scroll') && cur.scrollWidth > cur.clientWidth + 2) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        };
         const clippedSamples = [];
         const checkClipRoot = (isDrawerOpen && drawer) ? drawer : document;
         const containerRight = (isDrawerOpen && drawer) ? drawer.getBoundingClientRect().right : window.innerWidth;
@@ -188,7 +198,7 @@ export async function captureObservation(page, options = {}) {
           const r = el.getBoundingClientRect();
           const st = getComputedStyle(el);
           const textClips = (st.overflowX === 'hidden' || st.overflowX === 'clip') && (el.scrollWidth > el.clientWidth + 6);
-          const spillsOut = r.right > containerRight + 4 || r.left < -4;
+          const spillsOut = !hasScrollableXAncestor(el) && (r.right > containerRight + 4 || r.left < -4);
           if (textClips || spillsOut) {
             clippedSamples.push({
               text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50),
@@ -397,6 +407,7 @@ export async function captureObservation(page, options = {}) {
         expectedLargeTextArg: expectedLargeText,
         expectedRtlArg: expectedRtl,
         expectedReducedMotionArg: expectedReducedMotion,
+        maxControlsArg: maxControls,
       });
       break;
     } catch (err) {

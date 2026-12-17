@@ -281,12 +281,14 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
   }
 
   if (e2eExplore) {
-    if (e2eExplore.providerLimitHit) {
+    if (e2eExplore.credentialGap || e2eExplore.providerLimitHit) {
       separated.push({
-        title: 'e2e-inc/e2e exploratory run hit free-tier model token/rate limit',
+        title: e2eExplore.credentialGap
+          ? 'e2e-inc/e2e explore skipped (BYOK vision/tool-calling key secret required)'
+          : 'e2e-inc/e2e exploratory run hit model token/rate limit',
         original_surface: 'e2e-inc/e2e (web-showcase)',
         classification: 'environment_limitation',
-        reason: e2eExplore.providerLimitDetail || 'GitHub Models free tier 8k token limit',
+        reason: e2eExplore.providerLimitDetail || 'BYOK vision LLM secret required',
       });
     }
     for (const f of e2eExplore.findings || []) {
@@ -394,10 +396,11 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
     '}',
   ].join('\n');
 
+  const compactCharCap = client.config.provider === 'ollama' ? 6500 : 16_000;
   const { parsed, model } = await client.callChatJson({
     systemPrompt,
-    userText: JSON.stringify(compactPayload).slice(0, 16_000),
-    maxTokens: 1300,
+    userText: JSON.stringify(compactPayload).slice(0, compactCharCap),
+    maxTokens: client.config.provider === 'ollama' ? 750 : 1300,
     temperature: 0.1,
   });
 
@@ -406,6 +409,8 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
 
 function buildMarkdownReport(summary) {
   const badge = summary.gatePassed ? 'PASS' : 'BLOCKING FAIL';
+  const activeProviders = Array.from(new Set(summary.personas.map((p) => p.llmProvider).filter(Boolean)));
+  const visionActive = summary.personas.some((p) => p.visionSupported);
   const lines = [
     '<!-- gptb-cloud-ux-qa -->',
     `## Cloud End-User Agent QA Report — **${badge}**`,
@@ -413,6 +418,7 @@ function buildMarkdownReport(summary) {
     summary.executiveSummary,
     '',
     `- **Run Timestamp:** ${summary.generatedAt}`,
+    `- **Agent LLM Backend:** ${activeProviders.length ? activeProviders.join(', ') : 'none'}${visionActive ? ' (vision enabled)' : ' (zero-secret cloud runner text+DOM+telemetry mode)'}`,
     `- **Judge Mode:** ${summary.judgeMode}${summary.judgeModel ? ` (\`${summary.judgeModel}\`)` : ''}`,
     `- **Confirmed Product Bugs:** ${summary.confirmedProductBugs.length} (${summary.blockingBugCount} high-confidence / critical-high)`,
     `- **Cross-Surface Inconsistencies:** ${summary.crossSurfaceInconsistencies.length}`,
@@ -454,7 +460,13 @@ function buildMarkdownReport(summary) {
 
   if (summary.e2eExplore) {
     const e = summary.e2eExplore;
-    const st = e.llmBlocked ? 'BLOCKED' : e.providerLimitHit ? 'LIMIT HIT (8k cap)' : `${e.ended} (${e.stepsCount} steps)`;
+    const st = e.llmBlocked
+      ? 'BLOCKED'
+      : e.credentialGap
+        ? 'SKIPPED (needs BYOK key)'
+        : e.providerLimitHit
+          ? 'LIMIT HIT'
+          : `${e.ended} (${e.stepsCount} steps)`;
     lines.push(`| \`e2e-inc/e2e\` explore (${e.surface}) | ${e.browser} · 1440x900 | ${st} | ${(e.findings || []).length} raw finding(s) |`);
   }
   for (const b of summary.baselineE2E) {
@@ -511,7 +523,7 @@ async function main() {
   const outDir = path.resolve(args['out-dir'] || path.join(__dirname, 'final-report'));
   fs.mkdirSync(outDir, { recursive: true });
 
-  const jsonFiles = walkFiles(artifactsDir, (name) => name.endsWith('.json'));
+  const jsonFiles = walkFiles(artifactsDir, (name) => name.endsWith('.json') && name !== 'raw-report.json' && name !== 'telemetry.json');
   const personas = [];
   const baselineE2E = [];
   let e2eExplore = null;
@@ -532,15 +544,6 @@ async function main() {
       rustWasm = data;
     } else if (data && data.tool === 'playwright-baseline') {
       baselineE2E.push(data);
-    } else if (data && typeof data.browser === 'string' && Array.isArray(data.checks)) {
-      baselineE2E.push({
-        tool: 'playwright-baseline',
-        browser: data.browser,
-        os: process.env.RUNNER_OS || 'ubuntu-latest',
-        passed: data.checks.every((c) => c.status === 'PASS'),
-        checksCount: data.checks.length,
-        error: null,
-      });
     }
   }
 

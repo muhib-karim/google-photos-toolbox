@@ -20,6 +20,15 @@ function parseArgs(argv) {
   return out;
 }
 
+function hasVisionByokSecret() {
+  return Boolean(
+    (process.env.QA_LLM_API_KEY && process.env.QA_LLM_BASE_URL) ||
+    process.env.OPENAI_API_KEY ||
+    process.env.OPENROUTER_API_KEY ||
+    process.env.GEMINI_API_KEY,
+  );
+}
+
 function runProcess(cmd, args, { cwd, env, timeoutMs = 240_000 }) {
   return new Promise((resolve) => {
     const proc = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -58,6 +67,31 @@ async function main() {
   const outDir = path.resolve(args['out-dir'] || path.join(__dirname, 'artifacts', 'e2e-explore'));
   const e2eOutDir = path.join(outDir, 'e2e-run');
   fs.mkdirSync(e2eOutDir, { recursive: true });
+
+  if (!hasVisionByokSecret()) {
+    const skipped = {
+      tool: 'e2e-inc/e2e',
+      version: '0.26.1',
+      surface: 'web-showcase',
+      browser: 'chromium',
+      targetUrl: (args['target-url'] || process.env.TARGET_URL || '').trim() || 'ephemeral-docs-server',
+      exitCode: 0,
+      timedOut: false,
+      ended: 'skipped-missing-vision-key',
+      assessment: '',
+      stepsCount: 0,
+      llmBlocked: false,
+      credentialGap: true,
+      providerLimitHit: false,
+      providerLimitDetail:
+        'e2e-inc/e2e autonomous explore requires a vision + tool-calling LLM repository secret (OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, or QA_LLM_API_KEY+QA_LLM_BASE_URL). GitHub Models (models.github.ai) was retired July 30, 2026 (HTTP 200 text/plain OK). Cloud-runner Ollama covers autonomous persona QA in the meantime.',
+      findings: [],
+      logTail: 'Skipped live e2e explore: no BYOK vision/tool-calling LLM secret configured.',
+    };
+    fs.writeFileSync(path.join(outDir, 'result.json'), `${JSON.stringify(skipped, null, 2)}\n`, 'utf8');
+    console.log('[e2e-explore] skipped-missing-vision-key (GitHub Models retired July 30, 2026; no BYOK secret set)');
+    return;
+  }
 
   let staticServer = null;
   let targetUrl = (args['target-url'] || process.env.TARGET_URL || '').trim();
@@ -114,7 +148,7 @@ async function main() {
   const exploreRun = rawReport?.run?.explore || null;
   const rawFindings = Array.isArray(exploreRun?.findings) ? exploreRun.findings : [];
 
-  const isAuthBlocker = /401|403|unauthorized|models: read|MODEL_UNAVAILABLE/i.test(combinedLog) && rawFindings.length === 0;
+  const isAuthBlocker = /401|403|unauthorized|MODEL_UNAVAILABLE/i.test(combinedLog) && rawFindings.length === 0;
   const isTokenLimitLimitation = /413|tokens_limit_reached|too large|RateLimitReached|429/i.test(combinedLog) && (!exploreRun || exploreRun.ended === 'blocked' || (exploreRun.steps?.length || 0) === 0);
 
   const normalized = {
@@ -129,9 +163,10 @@ async function main() {
     assessment: exploreRun?.assessment || '',
     stepsCount: Array.isArray(exploreRun?.steps) ? exploreRun.steps.length : 0,
     llmBlocked: isAuthBlocker,
+    credentialGap: false,
     providerLimitHit: isTokenLimitLimitation,
     providerLimitDetail: isTokenLimitLimitation
-      ? 'External e2e-inc/e2e tool exceeded provider token/rate cap on current model tier (free GitHub Models 8k input cap).'
+      ? 'External e2e-inc/e2e tool exceeded provider token/rate cap on current model tier.'
       : null,
     findings: rawFindings.map((f) => ({
       title: String(f.title || f.summary || 'e2e explore finding'),

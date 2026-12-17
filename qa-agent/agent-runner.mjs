@@ -10,7 +10,7 @@ import {
   createTempQaFixtures,
   injectUserscriptUnderCsp,
   LIVE_PHOTOS_NONCE,
-  readChromiumExtensionId,
+  resolveChromiumExtensionId,
   runBookmarkletLoaderUnderCsp,
   setupMockPhotosEnvironment,
   startStaticDocsServer,
@@ -370,6 +370,8 @@ async function main() {
     gaveUpConfused: false,
     giveUpDetail: null,
     stepsTaken: 0,
+    llmProvider: null,
+    visionSupported: false,
     llmStats: null,
     rawIssues,
     runtimeErrors,
@@ -389,11 +391,12 @@ async function main() {
   };
 
   try {
-    if (persona.staggerMs > 0) {
+    llm = new LlmClient();
+    result.llmProvider = llm.config.provider;
+    result.visionSupported = llm.config.supportsVision;
+    if (persona.staggerMs > 0 && llm.config.provider !== 'ollama') {
       await new Promise((r) => setTimeout(r, persona.staggerMs));
     }
-
-    llm = new LlmClient();
 
     let baseDocsUrl = targetUrlOverride;
     if (!baseDocsUrl && persona.surface === 'web-showcase') {
@@ -429,9 +432,9 @@ async function main() {
           '--no-sandbox',
         ],
       });
-      extId = await readChromiumExtensionId(tempProfileDir, extDir);
+      extId = await resolveChromiumExtensionId(context, tempProfileDir, extDir);
       if (!extId) {
-        throw new Error('Failed to determine Chromium MV3 extension ID from userDataDir/Default/Preferences');
+        throw new Error('Failed to determine Chromium MV3 extension ID');
       }
     } else {
       browser = await engine.launch({
@@ -524,8 +527,10 @@ async function main() {
 
     const systemPrompt = buildSystemPrompt(persona);
     const actionsLogPath = path.join(outDir, 'actions.jsonl');
+    const effectiveMaxSteps = persona.maxSteps;
+    const maxControls = llm.config.provider === 'ollama' ? 35 : 55;
 
-    for (let step = 1; step <= persona.maxSteps; step++) {
+    for (let step = 1; step <= effectiveMaxSteps; step++) {
       result.stepsTaken = step;
       if (page.isClosed()) {
         for (let w = 0; w < 20; w++) {
@@ -543,6 +548,7 @@ async function main() {
         expectedLargeText: persona.rootFontSizePx >= 24,
         expectedRtl: persona.dir === 'rtl',
         expectedReducedMotion: persona.reducedMotion === 'reduce',
+        maxControls,
         takeScreenshot: true,
       });
 
@@ -561,11 +567,11 @@ async function main() {
       if (t.reducedMotionViolated) result.telemetrySummary.reducedMotionViolated = true;
       if (t.lowContrastSamples.length) result.telemetrySummary.lowContrastSamples.push(...t.lowContrastSamples);
 
-      const promptText = formatObservationForPrompt(obs, step, persona.maxSteps, history);
+      const promptText = formatObservationForPrompt(obs, step, effectiveMaxSteps, history.slice(llm.config.provider === 'ollama' ? -3 : -4));
       const { parsed, model, visionUsed } = await llm.callChatJson({
         systemPrompt,
         userText: promptText,
-        imageBase64Jpeg: obs.screenshotBase64,
+        imageBase64Jpeg: llm.config.supportsVision ? obs.screenshotBase64 : null,
         maxTokens: 850,
         temperature: 0.2,
       });
@@ -643,16 +649,16 @@ async function main() {
       history.push({ step, actionSummary, outcome });
       fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome, issuesCount: stepIssues.length })}\n`);
 
-      if (step === persona.maxSteps && !result.journeyCompleted) {
+      if (step === effectiveMaxSteps && !result.journeyCompleted) {
         const finalShot = `step-final.jpg`;
         const buf = await page.screenshot({ type: 'jpeg', quality: 50, fullPage: false }).catch(() => null);
         if (buf) {
           fs.writeFileSync(path.join(shotsDir, finalShot), buf);
           result.screenshots.push(finalShot);
         }
-        result.journeySummary = 'Reached step budget without calling finish_journey';
+        result.journeySummary = `Reached step budget (${effectiveMaxSteps}) without calling finish_journey`;
         rawIssues.push({
-          title: `Journey incomplete within ${persona.maxSteps} steps on ${persona.id}`,
+          title: `Journey incomplete within ${effectiveMaxSteps} steps on ${persona.id}`,
           severity: 'high',
           category: 'confusing_ux',
           expected: 'End user completes all primary tasks cleanly within step budget',

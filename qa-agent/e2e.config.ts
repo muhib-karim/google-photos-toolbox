@@ -4,6 +4,15 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
 function buildProvider() {
   const overrideModel = (process.env.QA_LLM_MODEL || '').trim();
+  if (process.env.QA_LLM_API_KEY && process.env.QA_LLM_BASE_URL) {
+    const provider = createOpenAICompatible({
+      name: 'custom',
+      baseURL: process.env.QA_LLM_BASE_URL.replace(/\/+$/, ''),
+      apiKey: process.env.QA_LLM_API_KEY,
+      supportsStructuredOutputs: true,
+    });
+    return provider(overrideModel || 'gpt-4.1-mini');
+  }
   if (process.env.OPENAI_API_KEY) {
     const provider = createOpenAICompatible({
       name: 'openai',
@@ -31,14 +40,13 @@ function buildProvider() {
     });
     return provider(overrideModel || 'gemini-2.5-flash');
   }
-  const ghToken = process.env.GITHUB_TOKEN || 'missing-token';
   const provider = createOpenAICompatible({
-    name: 'github-models',
-    baseURL: (process.env.QA_LLM_BASE_URL || 'https://models.github.ai/inference').replace(/\/+$/, ''),
-    apiKey: ghToken,
-    supportsStructuredOutputs: true,
+    name: 'unconfigured',
+    baseURL: 'http://127.0.0.1:0/v1',
+    apiKey: 'missing',
+    supportsStructuredOutputs: false,
   });
-  return provider(overrideModel || 'openai/gpt-4.1-mini');
+  return provider('unconfigured');
 }
 
 export default {

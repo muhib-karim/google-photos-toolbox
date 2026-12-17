@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -310,24 +311,60 @@ export async function runBookmarkletLoaderUnderCsp(page, distDir) {
   }, loaderJs);
 }
 
-export async function readChromiumExtensionId(userDataDir, extPath) {
-  const prefPath = path.join(userDataDir, 'Default', 'Preferences');
+function computeChromiumExtensionIdFromPath(extPath) {
+  // Chromium ExtensionId generation: SHA-256 of canonical absolute path, first 16 bytes mapped 0..15 -> 'a'..'p'
+  const hash = crypto.createHash('sha256').update(path.resolve(extPath)).digest();
+  let id = '';
+  for (let i = 0; i < 16; i++) {
+    id += String.fromCharCode(97 + ((hash[i] >> 4) & 0xf));
+    id += String.fromCharCode(97 + (hash[i] & 0xf));
+  }
+  return id;
+}
+
+export async function resolveChromiumExtensionId(context, userDataDir, extPath) {
   const resolvedExtPath = path.resolve(extPath);
-  for (let i = 0; i < 20; i++) {
-    if (fs.existsSync(prefPath)) {
+  const candidateId = computeChromiumExtensionIdFromPath(resolvedExtPath);
+
+  // Tier 1: Probe computed GenerateIdForPath directly via chrome-extension://<id>/popup.html
+  const probe = await context.newPage();
+  try {
+    await probe.goto(`chrome-extension://${candidateId}/popup.html`, { waitUntil: 'domcontentloaded', timeout: 5000 }).catch(() => {});
+    const ok = await probe.evaluate(() => Boolean(document.getElementById('primary-btn'))).catch(() => false);
+    if (ok) return candidateId;
+
+    // Tier 2: Inspect chrome://extensions Shadow DOM
+    await probe.goto('chrome://extensions/', { waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
+    await probe.waitForTimeout(500);
+    const uiId = await probe.evaluate(() => {
+      const mgr = document.querySelector('extensions-manager');
+      const list = mgr?.shadowRoot?.querySelector('extensions-item-list');
+      const items = list?.shadowRoot?.querySelectorAll('extensions-item') || [];
+      for (const it of items) {
+        const name = it.shadowRoot?.querySelector('#name')?.textContent?.trim() || '';
+        if (name.includes('Google Photos Toolbox') && it.id) return it.id;
+      }
+      return items[0]?.id || null;
+    }).catch(() => null);
+    if (uiId) return uiId;
+  } finally {
+    await probe.close().catch(() => {});
+  }
+
+  // Tier 3: Inspect Default/Preferences and Default/Secure Preferences on disk
+  for (let i = 0; i < 12; i++) {
+    for (const fname of ['Preferences', 'Secure Preferences']) {
+      const prefPath = path.join(userDataDir, 'Default', fname);
+      if (!fs.existsSync(prefPath)) continue;
       try {
         const prefs = JSON.parse(fs.readFileSync(prefPath, 'utf8'));
         const settings = prefs?.extensions?.settings || {};
         for (const [id, info] of Object.entries(settings)) {
-          if (info?.path && path.resolve(String(info.path)) === resolvedExtPath) {
-            return id;
-          }
-          if (info?.manifest?.name === 'Google Photos Toolbox') {
-            return id;
-          }
+          if (info?.path && path.resolve(String(info.path)) === resolvedExtPath) return id;
+          if (info?.manifest?.name === 'Google Photos Toolbox') return id;
         }
       } catch {
-        // Preferences may still be flushing
+        // file may still be flushing
       }
     }
     await new Promise((r) => setTimeout(r, 250));
