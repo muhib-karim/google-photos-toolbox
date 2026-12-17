@@ -71,6 +71,23 @@ function isCleanOllamaBudgetEnd(persona) {
   );
 }
 
+function isUncorroboratedOllamaGiveUp(persona) {
+  return Boolean(
+    persona &&
+    persona.gaveUpConfused &&
+    !persona.llmBlocked &&
+    !persona.harnessError &&
+    persona.llmProvider === 'ollama' &&
+    !persona.visionSupported &&
+    !hasPersonaTelemetryFailure(persona) &&
+    !hasUnexpectedRuntimeError(persona),
+  );
+}
+
+function isNonBlockingOllamaEnd(persona) {
+  return isCleanOllamaBudgetEnd(persona) || isUncorroboratedOllamaGiveUp(persona);
+}
+
 function isPositiveOrNoiseAgentIssue(item) {
   if (!item || item.source !== 'agent' || item.fromGiveUp) return false;
   const actual = String(item.actual || '');
@@ -85,8 +102,9 @@ function isPositiveOrNoiseAgentIssue(item) {
 }
 
 function isUncorroboratedOllamaAgentIssue(item, personaMap) {
-  if (!item || item.source !== 'agent' || item.fromGiveUp) return false;
+  if (!item || item.source !== 'agent') return false;
   const p = personaMap.get(item.personaId);
+  if (item.fromGiveUp) return isUncorroboratedOllamaGiveUp(p);
   return Boolean(
     p?.llmProvider === 'ollama' &&
     !p?.visionSupported &&
@@ -97,10 +115,10 @@ function isUncorroboratedOllamaAgentIssue(item, personaMap) {
 
 function personaHasRealFailure(persona) {
   return Boolean(
-    persona?.gaveUpConfused ||
     hasPersonaTelemetryFailure(persona) ||
     hasUnexpectedRuntimeError(persona) ||
-    (!persona?.journeyCompleted && !isCleanOllamaBudgetEnd(persona)),
+    (persona?.gaveUpConfused && !isUncorroboratedOllamaGiveUp(persona)) ||
+    (!persona?.journeyCompleted && !isNonBlockingOllamaEnd(persona)),
   );
 }
 
@@ -265,8 +283,8 @@ function buildCrossSurfaceFindings(personas, baselineE2E, rustWasm) {
       working_surfaces: passingDesktop.map((p) => `${p.personaId} (${p.browser}, ${p.viewport.width}x${p.viewport.height})`),
       failing_surfaces: failingA11yOrMobile.map((p) => {
         const reasons = [];
-        if (p.gaveUpConfused) reasons.push('gave up confused');
-        else if (!p.journeyCompleted && !isCleanOllamaBudgetEnd(p)) reasons.push('incomplete journey');
+        if (p.gaveUpConfused && !isUncorroboratedOllamaGiveUp(p)) reasons.push('gave up confused');
+        else if (!p.journeyCompleted && !isNonBlockingOllamaEnd(p)) reasons.push('incomplete journey');
         if (p.telemetrySummary?.ignoredRootFontScale) reasons.push('ignores 200% font scale');
         if (p.telemetrySummary?.shadowIgnoredRtl) reasons.push('ignores RTL');
         if ((p.telemetrySummary?.maxDocOverflowPx ?? 0) > 4) reasons.push(`docOverflow=${p.telemetrySummary.maxDocOverflowPx}px`);
@@ -441,6 +459,15 @@ function deterministicTriage(allRawCandidates, e2eExplore, personas) {
 
   for (const p of personas) {
     if (!p.journeyCompleted && !p.llmBlocked && !p.harnessError) {
+      if (isUncorroboratedOllamaGiveUp(p)) {
+        separated.push({
+          title: `End-user exploration ended early on ${p.personaId} (telemetry & runtime clean)`,
+          original_surface: `${p.personaId} (${p.surface})`,
+          classification: 'environment_limitation',
+          reason: 'Local non-vision CPU Ollama model emitted give_up_confused with zero telemetry or runtime errors',
+        });
+        continue;
+      }
       if (isCleanOllamaBudgetEnd(p)) {
         separated.push({
           title: `End-user exploration reached step budget on ${p.personaId} (telemetry & runtime clean)`,
@@ -506,6 +533,7 @@ async function runLlmJudge(allRawCandidates, personas, e2eExplore, crossSurface)
       keyboardOnly: p.keyboardOnly,
       journeyCompleted: p.journeyCompleted,
       cleanBudgetEnd: isCleanOllamaBudgetEnd(p),
+      uncorroboratedOllamaGiveUp: isUncorroboratedOllamaGiveUp(p),
       gaveUpConfused: p.gaveUpConfused,
       journeySummary: p.journeySummary,
       telemetrySummary: p.telemetrySummary,
@@ -599,11 +627,11 @@ function buildMarkdownReport(summary) {
       ? 'BLOCKED (LLM)'
       : p.harnessError
         ? 'HARNESS ERROR'
-        : p.gaveUpConfused
+        : p.gaveUpConfused && !isUncorroboratedOllamaGiveUp(p)
           ? `GAVE UP (${p.stepsTaken} steps)`
           : p.journeyCompleted
             ? `PASS (${p.stepsTaken} steps)`
-            : isCleanOllamaBudgetEnd(p)
+            : isNonBlockingOllamaEnd(p)
               ? `EXPLORED (${p.stepsTaken} steps, clean)`
               : `INCOMPLETE (${p.stepsTaken} steps)`;
     lines.push(`| \`${p.personaId}\` (${p.surface}) | ${p.browser} · ${p.viewport.width}x${p.viewport.height} · ${p.locale} · ${p.runnerOs} | ${status} | ${notes.length ? notes.join(', ') : 'Clean'} |`);
@@ -706,9 +734,9 @@ async function main() {
     if (p.harnessError) {
       blockers.push({ type: 'Harness Error', message: `${p.personaId}: ${p.harnessError}` });
     }
-    if (p.gaveUpConfused) {
+    if (p.gaveUpConfused && !isUncorroboratedOllamaGiveUp(p)) {
       blockers.push({ type: 'User Confused / Stuck', message: `${p.personaId}: ${p.giveUpDetail?.reason || 'Agent gave up confused'}` });
-    } else if (!p.llmBlocked && !p.harnessError && !p.journeyCompleted && !isCleanOllamaBudgetEnd(p)) {
+    } else if (!p.llmBlocked && !p.harnessError && !p.journeyCompleted && !isNonBlockingOllamaEnd(p)) {
       blockers.push({ type: 'Incomplete Journey', message: `${p.personaId}: ${p.giveUpDetail?.reason || p.journeySummary || 'did not complete'}` });
     }
   }
@@ -806,7 +834,7 @@ async function main() {
     !Array.isArray(triage?.confirmed_product_bugs) ||
     triage.confirmed_product_bugs.length < highConfDetCount;
   const completedCount = personas.filter((p) => p.journeyCompleted).length;
-  const exploredCleanCount = personas.filter((p) => isCleanOllamaBudgetEnd(p)).length;
+  const exploredCleanCount = personas.filter((p) => isNonBlockingOllamaEnd(p)).length;
   const passedBaselineCount = baselineE2E.filter((b) => b.passed).length;
   const rawExecSummary = String(triage?.executive_summary || '').trim();
   const contradictoryExecSummary =
