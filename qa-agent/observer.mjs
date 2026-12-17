@@ -426,49 +426,49 @@ export async function captureObservation(page, options = {}) {
   return { dom, screenshotBase64, screenshotBuffer };
 }
 
-export function formatObservationForPrompt(obs, stepNum, maxSteps, recentHistory = []) {
+export function formatObservationForPrompt(obs, stepNum, maxSteps, recentHistory = [], { compact = false } = {}) {
   const { dom } = obs;
   const lines = [
     `STEP ${stepNum}/${maxSteps} | URL: ${dom.url} | Viewport: ${dom.viewport.width}x${dom.viewport.height}`,
-    `ShadowHost=${dom.hasShadowHost} | DrawerOpen=${dom.isDrawerOpen} | ActiveTab=${dom.activeTab ?? 'none'} | ProSection=${dom.activeProSection ?? 'none'} | Theme=${dom.activeTheme ?? 'none'}`,
+    `DrawerOpen=${dom.isDrawerOpen}${dom.isDrawerOpen ? ' (modal backdrop covers Showcase page behind it; click Close or press Escape to return to Showcase)' : ''} | ActiveTab=${dom.activeTab ?? 'none'} | ProSection=${dom.activeProSection ?? 'none'} | Theme=${dom.activeTheme ?? 'none'}`,
   ];
 
   if (dom.headings.length) {
-    lines.push(`Headings: ${dom.headings.join(' | ')}`);
+    lines.push(`Headings: ${dom.headings.slice(0, compact ? 5 : 10).join(' | ')}`);
   }
   if (dom.banners.length) {
-    lines.push(`Banners/Status: ${dom.banners.join(' || ')}`);
+    lines.push(`Banners/Status: ${dom.banners.slice(0, compact ? 6 : 12).join(' || ')}`);
   }
   if (dom.keyStats.length) {
-    lines.push(`Visible Stats: ${dom.keyStats.slice(0, 8).join(' | ')}`);
+    lines.push(`Stats: ${dom.keyStats.slice(0, compact ? 5 : 8).join(' | ')}`);
   }
 
   const t = dom.uxTelemetry;
   const uxFlags = [];
   if (t.docOverflowPx > 2) uxFlags.push(`DOC_HORIZONTAL_OVERFLOW=${t.docOverflowPx}px`);
   if (t.drawerOverflowPx > 2) uxFlags.push(`DRAWER_HORIZONTAL_OVERFLOW=${t.drawerOverflowPx}px`);
-  if (t.clippedCount > 0) uxFlags.push(`CLIPPED_CONTROLS=${JSON.stringify(t.clippedSamples.slice(0, 3))}`);
-  if (t.undersizedTouchCount > 0) uxFlags.push(`UNDERSIZED_TOUCH_TARGETS(<40px)=${t.undersizedTouchCount}: ${JSON.stringify(t.undersizedTouchSamples.slice(0, 4))}`);
-  if (t.unlabeledControlCount > 0) uxFlags.push(`UNLABELED_CONTROLS=${t.unlabeledControlCount}: ${JSON.stringify(t.unlabeledControlSamples.slice(0, 3))}`);
-  if (t.ignoredRootFontScale) uxFlags.push(`LARGE_TEXT_NOT_SCALED(root=${t.rootFontSizePx}px, shadowDrawer=${t.shadowRootFontSizePx}px, drawerTitle=${t.drawerTitleFontPx}px)`);
-  if (t.shadowIgnoredRtl) uxFlags.push(`RTL_NOT_INHERITED_BY_SHADOW_DOM(docDir=${t.docDir}, shadowDir=${t.shadowDir})`);
-  if (t.reducedMotionViolated) uxFlags.push(`REDUCED_MOTION_VIOLATED(maxTransition=${t.maxTransitionSec}s)`);
-  if (t.lowContrastCount > 0) uxFlags.push(`LOW_WCAG_CONTRAST=${JSON.stringify(t.lowContrastSamples.slice(0, 3))}`);
-  if (t.activeFocused) uxFlags.push(`Focused=${JSON.stringify(t.activeFocused)}`);
+  if (t.clippedCount > 0) uxFlags.push(`CLIPPED=${JSON.stringify(t.clippedSamples.slice(0, 2))}`);
+  if (t.undersizedTouchCount > 0) uxFlags.push(`SMALL_TOUCH(<40px)=${t.undersizedTouchCount}`);
+  if (t.unlabeledControlCount > 0) uxFlags.push(`UNLABELED=${t.unlabeledControlCount}`);
+  if (t.ignoredRootFontScale) uxFlags.push(`LARGE_TEXT_NOT_SCALED(root=${t.rootFontSizePx}px,shadow=${t.shadowRootFontSizePx}px)`);
+  if (t.shadowIgnoredRtl) uxFlags.push(`RTL_NOT_INHERITED(doc=${t.docDir},shadow=${t.shadowDir})`);
+  if (t.reducedMotionViolated) uxFlags.push(`REDUCED_MOTION_VIOLATED(${t.maxTransitionSec}s)`);
+  if (t.lowContrastCount > 0) uxFlags.push(`LOW_CONTRAST=${JSON.stringify(t.lowContrastSamples.slice(0, 2))}`);
+  if (t.activeFocused) uxFlags.push(`Focused=${t.activeFocused.ref || t.activeFocused.name}`);
 
-  lines.push(`UX Telemetry: ${uxFlags.length ? uxFlags.join(' ; ') : 'No layout/overflow/contrast anomalies detected on current viewport.'}`);
+  lines.push(`UX: ${uxFlags.length ? uxFlags.join(' ; ') : 'Clean'}`);
 
   if (recentHistory.length) {
-    lines.push('Recent actions:');
-    for (const h of recentHistory.slice(-4)) {
-      lines.push(`  - [${h.step}] ${h.actionSummary} -> ${h.outcome}`);
+    lines.push('History:');
+    for (const h of recentHistory.slice(compact ? -3 : -4)) {
+      lines.push(`  [${h.step}] ${h.actionSummary} -> ${h.outcome}`);
     }
   }
 
-  lines.push('Interactive Controls (use "ref" for click/fill/select/check/upload_fixture):');
+  lines.push('Controls:');
   for (const c of dom.controls) {
     const flags = [
-      c.inShadow ? 'shadow' : 'page',
+      c.inShadow ? 'sh' : 'pg',
       c.type || c.role || c.tag,
       c.selected ? 'SELECTED' : '',
       c.pressed ? 'PRESSED' : '',
@@ -476,7 +476,8 @@ export function formatObservationForPrompt(obs, stepNum, maxSteps, recentHistory
       c.disabled ? 'DISABLED' : '',
       c.value ? `val=${JSON.stringify(c.value)}` : '',
     ].filter(Boolean).join(',');
-    lines.push(`  ${c.ref}: "${c.name}" (${flags}) [${c.rect.w}x${c.rect.h}@${c.rect.x},${c.rect.y}]`);
+    const rectInfo = compact ? '' : ` [${c.rect.w}x${c.rect.h}@${c.rect.x},${c.rect.y}]`;
+    lines.push(`  ${c.ref}: "${c.name}" (${flags})${rectInfo}`);
   }
 
   return lines.join('\n');

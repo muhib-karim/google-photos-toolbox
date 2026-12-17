@@ -342,7 +342,6 @@ async function main() {
   let browser = null;
   let context = null;
   let tempProfileDir = null;
-  let traceStarted = false;
   let llm = null;
 
   const result = {
@@ -444,9 +443,6 @@ async function main() {
       context = await browser.newContext(contextOpts);
     }
 
-    await context.tracing.start({ screenshots: true, snapshots: true });
-    traceStarted = true;
-
     let mockState = null;
     let userscriptAutoInject = persona.surface === 'userscript-bookmarklet';
     if (
@@ -471,6 +467,10 @@ async function main() {
       try {
         await applyPersonaEnvToPage(newPage, persona);
         await newPage.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
+        // Guard against chrome.tabs.create racing CDP Fetch attach and redirecting to google.com/photos/about
+        if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(newPage.url())) {
+          await newPage.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+        }
         await ensureImmediateOverrides(newPage, persona);
         if (userscriptAutoInject && newPage.url().startsWith('https://photos.google.com')) {
           await injectUserscriptUnderCsp(newPage, DIST_DIR).catch(() => {});
@@ -527,8 +527,12 @@ async function main() {
 
     const systemPrompt = buildSystemPrompt(persona);
     const actionsLogPath = path.join(outDir, 'actions.jsonl');
+    const isOllama = llm.config.provider === 'ollama';
     const effectiveMaxSteps = persona.maxSteps;
-    const maxControls = llm.config.provider === 'ollama' ? 35 : 55;
+    const maxControls = isOllama ? 42 : 55;
+    let lastStateSig = '';
+    let repeatCount = 0;
+    let lastActionSig = '';
 
     for (let step = 1; step <= effectiveMaxSteps; step++) {
       result.stepsTaken = step;
@@ -540,6 +544,9 @@ async function main() {
         }
       }
       await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
+      if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(page.url())) {
+        await page.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+      }
       if (persona.surface === 'extension-chromium' && page.url().startsWith('https://photos.google.com')) {
         await page.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
       }
@@ -567,7 +574,7 @@ async function main() {
       if (t.reducedMotionViolated) result.telemetrySummary.reducedMotionViolated = true;
       if (t.lowContrastSamples.length) result.telemetrySummary.lowContrastSamples.push(...t.lowContrastSamples);
 
-      const promptText = formatObservationForPrompt(obs, step, effectiveMaxSteps, history.slice(llm.config.provider === 'ollama' ? -3 : -4));
+      const promptText = formatObservationForPrompt(obs, step, effectiveMaxSteps, history, { compact: isOllama });
       const { parsed, model, visionUsed } = await llm.callChatJson({
         systemPrompt,
         userText: promptText,
@@ -597,8 +604,11 @@ async function main() {
         });
       }
 
-      const act = parsed.action || {};
-      const actionSummary = `${act.type || 'unknown'}${act.ref ? `(${act.ref})` : ''}${act.label ? ` "${act.label}"` : ''}`;
+      const rawAct = parsed.action || {};
+      const act = { ...rawAct, type: rawAct.type || rawAct['type:'] || rawAct.action || '' };
+      const realCtrl = act.ref ? obs.dom.controls.find((c) => c.ref === act.ref) : null;
+      const realLabel = realCtrl?.name || act.label || '';
+      const actionSummary = `${act.type || 'unknown'}${act.ref ? `(${act.ref})` : ''}${realLabel ? ` "${realLabel}"` : ''}`;
       let outcome = 'ok';
 
       if (act.type === 'finish_journey') {
@@ -646,8 +656,19 @@ async function main() {
         outcome = `ERROR: ${execErr.message}`;
       }
 
+      const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.banners.join('|')}`;
+      const curActSig = `${act.type}:${act.ref || act.key || ''}`;
+      if (curActSig === lastActionSig && curStateSig === lastStateSig) {
+        repeatCount += 1;
+        outcome += ` (NOTE: repeating ${curActSig} did NOT change state! Pick a DIFFERENT control, Close/Escape the drawer, or call finish_journey if done.)`;
+      } else {
+        repeatCount = 0;
+      }
+      lastActionSig = curActSig;
+      lastStateSig = curStateSig;
+
       history.push({ step, actionSummary, outcome });
-      fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome, issuesCount: stepIssues.length })}\n`);
+      fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome, issuesCount: stepIssues.length, repeatCount })}\n`);
 
       if (step === effectiveMaxSteps && !result.journeyCompleted) {
         const finalShot = `step-final.jpg`;
@@ -685,9 +706,6 @@ async function main() {
     result.completedAt = new Date().toISOString();
 
     if (context) {
-      if (traceStarted) {
-        await context.tracing.stop({ path: path.join(outDir, 'trace.zip') }).catch(() => {});
-      }
       await context.close().catch(() => {});
     }
     if (browser) await browser.close().catch(() => {});

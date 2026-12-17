@@ -244,7 +244,8 @@ jobs:
             exit 0
           fi
           if [ "${{ runner.os }}" = "Linux" ]; then
-            curl -fsSL https://ollama.com/install.sh | sh
+            curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://ollama.com/install.sh -o /tmp/ollama-install.sh
+            sh /tmp/ollama-install.sh
             sudo systemctl stop ollama 2>/dev/null || true
           elif [ "${{ runner.os }}" = "macOS" ]; then
             brew install ollama
@@ -263,7 +264,11 @@ jobs:
             if curl -sf http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
             sleep 1
           done
-          ollama pull qwen2.5:3b
+          for attempt in 1 2 3; do
+            if ollama pull qwen2.5:3b; then break; fi
+            echo "ollama pull attempt ${attempt} failed; retrying..."
+            sleep 3
+          done
           echo "OLLAMA_BASE_URL=http://127.0.0.1:11434/v1" >> "$GITHUB_ENV"
           echo "OLLAMA_MODEL=qwen2.5:3b" >> "$GITHUB_ENV"
 
@@ -440,7 +445,8 @@ jobs:
           if [ -n "${OPENAI_API_KEY}${OPENROUTER_API_KEY}${GEMINI_API_KEY}${QA_LLM_API_KEY}" ]; then
             exit 0
           fi
-          curl -fsSL https://ollama.com/install.sh | sh
+          curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://ollama.com/install.sh -o /tmp/ollama-install.sh
+          sh /tmp/ollama-install.sh
           sudo systemctl stop ollama 2>/dev/null || true
           export OLLAMA_HOST=127.0.0.1:11434
           export OLLAMA_MODELS="$HOME/.ollama/models"
@@ -452,7 +458,11 @@ jobs:
             if curl -sf http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
             sleep 1
           done
-          ollama pull qwen2.5:3b
+          for attempt in 1 2 3; do
+            if ollama pull qwen2.5:3b; then break; fi
+            echo "ollama pull attempt ${attempt} failed; retrying..."
+            sleep 3
+          done
           echo "OLLAMA_BASE_URL=http://127.0.0.1:11434/v1" >> "$GITHUB_ENV"
           echo "OLLAMA_MODEL=qwen2.5:3b" >> "$GITHUB_ENV"
 
