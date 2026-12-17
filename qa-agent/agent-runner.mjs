@@ -59,6 +59,8 @@ function buildSystemPrompt(persona) {
     'RULES:',
     '- Act strictly from what a real user sees in the UI, screenshot, banners, and UX Telemetry. NEVER invent fake successes.',
     '- Look actively for: confusing navigation, dead ends, missing inline feedback (e.g. validation errors sent only to a hidden Logs tab instead of where the user clicked), horizontal overflow, clipped text, tiny touch targets (<40px on mobile), broken 200% text scaling, broken RTL alignment, violated reduced-motion, contrast issues, unlabeled controls, console/CSP errors, or recovery failures.',
+    '- Stay strictly within the app under test (Showcase, Privacy Policy, Extension popup, or photos.google.com). NEVER click external third-party links (GitHub, BuyMeACoffee, etc.).',
+    '- Leave "issues_noticed": [] unless you observed an actual concrete failure, error, blocked flow, or UX telemetry flag on this step. NEVER put passing checks or "works as expected" statements inside "issues_noticed".',
     '- Report EVERY concrete bug you observe in "issues_noticed" with exact repro steps. Only report actual observed issues (do NOT speculate).',
     '- If you get genuinely stuck and cannot figure out how to complete a flow as a user, call action {"type":"give_up_confused","reason":"...","step_stuck_on":"..."}.',
     '- When all requested journeys are complete, call {"type":"finish_journey","completed":true,"summary":"...","key_observations":["..."]}.',
@@ -120,22 +122,140 @@ async function ensureImmediateOverrides(page, persona) {
   }
 }
 
-function attachPageDiagnostics(page, runtimeErrors) {
+function attachPageDiagnostics(page, runtimeErrors, getScopeOpts = null) {
   if (page.__qaDiagAttached) return;
   page.__qaDiagAttached = true;
+  const inScope = () => !getScopeOpts || isInScopeUrl(page.url(), getScopeOpts());
   page.on('pageerror', (err) => {
+    if (!inScope()) return;
     runtimeErrors.push({ type: 'pageerror', message: err.message, url: page.url(), ts: new Date().toISOString() });
   });
   page.on('console', (msg) => {
-    if (msg.type() === 'error') {
+    if (msg.type() === 'error' && inScope()) {
       runtimeErrors.push({ type: 'console.error', message: msg.text(), url: page.url(), ts: new Date().toISOString() });
     }
   });
   page.on('requestfailed', (req) => {
+    if (!inScope()) return;
     const errText = req.failure()?.errorText || 'failed';
     // Ignore intentional abort during offline or CDN-failure test
     runtimeErrors.push({ type: 'requestfailed', message: `${req.method()} ${req.url()} -> ${errText}`, url: page.url(), ts: new Date().toISOString() });
   });
+}
+
+function isInScopeUrl(rawUrl, { baseDocsUrl = '', extId = null } = {}) {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (u.origin === 'https://photos.google.com') return true;
+  if (u.protocol === 'chrome-extension:' && extId && u.host === extId) return true;
+  if (u.protocol === 'file:' && (u.pathname.includes('/extension-firefox/') || u.pathname.includes('\\extension-firefox\\'))) {
+    return true;
+  }
+  if (baseDocsUrl) {
+    try {
+      const base = new URL(baseDocsUrl);
+      if (u.origin === base.origin) {
+        if (!base.hostname.endsWith('.github.io')) return true;
+        const prefix = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
+        const barePrefix = prefix.slice(0, -1);
+        return u.pathname === barePrefix || u.pathname.startsWith(prefix);
+      }
+    } catch {
+      // ignore invalid baseDocsUrl
+    }
+  }
+  return false;
+}
+
+async function waitForDrawerIdle(page, timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const busy = await page.evaluate(() => {
+      const sr = document.getElementById('gptb-host')?.shadowRoot;
+      if (!sr) return false;
+      if (sr.querySelector('[data-role="status-pill"][data-state="busy"]')) return true;
+      return Boolean(
+        sr.querySelector(
+          '.gptb-drawer [data-dash-action]:disabled, .gptb-drawer [data-pro-action="migration-preflight"]:disabled, .gptb-drawer [data-pro-action="export-immich"]:disabled, .gptb-drawer [data-pro-action="takeout-diff"]:disabled, .gptb-drawer [data-pro-action="merge-plan"]:disabled, .gptb-drawer [data-pro-action="shared-audit-run"]:disabled, .gptb-drawer [data-pro-action="multi-diff-run"]:disabled, .gptb-drawer [data-pro-action="burst-run"]:disabled, .gptb-drawer [data-pro-action="playbook-toggle-json"]:disabled',
+        ),
+      );
+    }).catch(() => false);
+    if (!busy) return;
+    await page.waitForTimeout(150);
+  }
+}
+
+async function resolveControlLocator(page, ref, realCtrl) {
+  const direct = page.locator(`[data-qa-ref="${ref}"]`).first();
+  if ((await direct.count().catch(() => 0)) > 0) return direct;
+  if (!realCtrl) return direct;
+
+  const restamped = await page.evaluate(({ refArg, ctrl }) => {
+    const isVisible = (el) => {
+      if (!(el instanceof Element) || el.closest('[hidden]')) return false;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number.parseFloat(st.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0.5 && r.height > 0.5;
+    };
+    const sr = document.getElementById('gptb-host')?.shadowRoot || null;
+    const roots = ctrl.inShadow ? (sr ? [sr] : []) : [document];
+    const attrNames = [
+      'data-pro-action',
+      'data-pro-section',
+      'data-tab',
+      'data-dash-action',
+      'data-action-ctrl',
+      'data-dr-action',
+      'data-action',
+      'data-role',
+    ];
+
+    for (const root of roots) {
+      if (ctrl.dataAction) {
+        if (typeof root.getElementById === 'function') {
+          const byId = root.getElementById(ctrl.dataAction);
+          if (byId && isVisible(byId) && !byId.disabled) {
+            byId.setAttribute('data-qa-ref', refArg);
+            return true;
+          }
+        }
+        for (const attr of attrNames) {
+          const sel = `[${attr}="${CSS.escape(ctrl.dataAction)}"]`;
+          for (const candidate of root.querySelectorAll(sel)) {
+            if (isVisible(candidate) && !candidate.disabled) {
+              candidate.setAttribute('data-qa-ref', refArg);
+              return true;
+            }
+          }
+        }
+      }
+      const tagSel = ctrl.tag || 'button,a,input,select,textarea,[role="button"],[role="tab"]';
+      const targetName = String(ctrl.name || '').trim();
+      for (const candidate of root.querySelectorAll(tagSel)) {
+        if (!isVisible(candidate) || candidate.disabled) continue;
+        const candName = (
+          candidate.getAttribute('aria-label') ||
+          candidate.getAttribute('title') ||
+          candidate.getAttribute('placeholder') ||
+          candidate.textContent ||
+          ''
+        ).replace(/\s+/g, ' ').trim().slice(0, 72);
+        if (targetName && candName === targetName) {
+          candidate.setAttribute('data-qa-ref', refArg);
+          return true;
+        }
+      }
+    }
+    return false;
+  }, { refArg: ref, ctrl: realCtrl }).catch(() => false);
+
+  return restamped ? page.locator(`[data-qa-ref="${ref}"]`).first() : direct;
 }
 
 async function executeBrowserAction({
@@ -144,31 +264,41 @@ async function executeBrowserAction({
   context,
   persona,
   baseDocsUrl,
+  scopeOpts,
+  onOffOriginBlocked,
   mockState,
   fixtures,
   setUserscriptAutoInject,
   switchActivePage,
+  realCtrl = null,
   realLabel = '',
 }) {
   const type = String(action?.type || '').trim();
-  const locatorForRef = (ref) => page.locator(`[data-qa-ref="${ref}"]`).first();
+  const locatorForRef = (ref) => resolveControlLocator(page, ref, realCtrl);
 
   if (type === 'click') {
-    const loc = locatorForRef(action.ref);
+    const loc = await locatorForRef(action.ref);
     await loc.waitFor({ state: 'visible', timeout: 5000 });
+    const href = await loc.evaluate((el) => (el.tagName?.toLowerCase() === 'a' ? el.href || '' : '')).catch(() => '');
+    if (href && !isInScopeUrl(href, scopeOpts)) {
+      onOffOriginBlocked?.();
+      return `Skipped off-origin external link (${href}) — staying within app under test`;
+    }
     await loc.scrollIntoViewIfNeeded().catch(() => {});
     if (persona.keyboardOnly) {
       await loc.press('Enter', { timeout: 4000 });
       await page.waitForTimeout(300);
+      await waitForDrawerIdle(page, 2500);
       return `Keyboard-activated ${action.ref} (${realLabel || action.label || ''})`;
     }
     await loc.click({ timeout: 5000 });
     await new Promise((r) => setTimeout(r, 450));
+    await waitForDrawerIdle(page, 2500);
     return `Clicked ${action.ref} (${realLabel || action.label || ''})`;
   }
 
   if (type === 'fill') {
-    const loc = locatorForRef(action.ref);
+    const loc = await locatorForRef(action.ref);
     await loc.waitFor({ state: 'visible', timeout: 5000 });
     await loc.fill(String(action.text ?? ''), { timeout: 5000 });
     await page.waitForTimeout(200);
@@ -176,7 +306,7 @@ async function executeBrowserAction({
   }
 
   if (type === 'select') {
-    const loc = locatorForRef(action.ref);
+    const loc = await locatorForRef(action.ref);
     await loc.waitFor({ state: 'visible', timeout: 5000 });
     const val = String(action.value ?? '');
     try {
@@ -189,7 +319,7 @@ async function executeBrowserAction({
   }
 
   if (type === 'check') {
-    const loc = locatorForRef(action.ref);
+    const loc = await locatorForRef(action.ref);
     await loc.waitFor({ state: 'visible', timeout: 5000 });
     if (action.checked) await loc.check({ timeout: 4000 });
     else await loc.uncheck({ timeout: 4000 });
@@ -225,6 +355,10 @@ async function executeBrowserAction({
       : raw.startsWith('#')
         ? `${page.url().split('#')[0]}${raw}`
         : new URL(raw, page.url().startsWith('https://photos.google.com') ? 'https://photos.google.com/' : baseDocsUrl).href;
+    if (!isInScopeUrl(resolved, scopeOpts)) {
+      onOffOriginBlocked?.();
+      return `Blocked off-origin navigation (${resolved}) — staying within app under test`;
+    }
     await page.goto(resolved, { waitUntil: 'domcontentloaded', timeout: 20_000 });
     await ensureImmediateOverrides(page, persona);
     await page.waitForTimeout(450);
@@ -273,7 +407,7 @@ async function executeBrowserAction({
     const fname = String(action.fixture || '');
     const filePath = fixtures.files[fname];
     if (!filePath) throw new Error(`Unknown QA fixture: ${fname}`);
-    const loc = locatorForRef(action.ref);
+    const loc = await locatorForRef(action.ref);
     await loc.setInputFiles(filePath);
     await page.waitForTimeout(350);
     return `Uploaded fixture ${fname} to ${action.ref}`;
@@ -370,6 +504,11 @@ async function main() {
     gaveUpConfused: false,
     giveUpDetail: null,
     stepsTaken: 0,
+    successfulActions: 0,
+    offOriginBlockedCount: 0,
+    budgetExhausted: false,
+    everOpenedDrawer: false,
+    visitedTabs: [],
     llmProvider: null,
     visionSupported: false,
     llmStats: null,
@@ -424,6 +563,7 @@ async function main() {
     }
 
     let extId = null;
+    const getScopeOpts = () => ({ baseDocsUrl, extId });
     if (persona.surface === 'extension-chromium') {
       const extDir = path.join(DIST_DIR, 'extension-chromium');
       tempProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gptb-qa-mv3-'));
@@ -465,28 +605,39 @@ async function main() {
 
     let page = context.pages()[0] || (await context.newPage());
     await applyPersonaEnvToPage(page, persona);
-    attachPageDiagnostics(page, runtimeErrors);
+    attachPageDiagnostics(page, runtimeErrors, getScopeOpts);
 
-    context.on('page', async (newPage) => {
-      attachPageDiagnostics(newPage, runtimeErrors);
-      page = newPage;
-      try {
-        await applyPersonaEnvToPage(newPage, persona);
-        await newPage.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
-        // Guard against chrome.tabs.create racing CDP Fetch attach and redirecting to google.com/photos/about
-        if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(newPage.url())) {
-          await newPage.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+    context.on('page', (newPage) => {
+      attachPageDiagnostics(newPage, runtimeErrors, getScopeOpts);
+      const setupPromise = (async () => {
+        try {
+          await applyPersonaEnvToPage(newPage, persona);
+          await newPage.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
+          if (persona.surface === 'extension-chromium' && newPage.url() === 'about:blank') {
+            await newPage.waitForURL((u) => u.href !== 'about:blank', { timeout: 5_000 }).catch(() => {});
+          }
+          // Guard against chrome.tabs.create racing CDP Fetch attach and redirecting to google.com/photos/about
+          if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(newPage.url())) {
+            await newPage.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+          }
+          if (!isInScopeUrl(newPage.url(), getScopeOpts())) {
+            result.offOriginBlockedCount += 1;
+            await newPage.close().catch(() => {});
+            return;
+          }
+          page = newPage;
+          await ensureImmediateOverrides(newPage, persona);
+          if (userscriptAutoInject && newPage.url().startsWith('https://photos.google.com')) {
+            await injectUserscriptUnderCsp(newPage, DIST_DIR).catch(() => {});
+          }
+          if (persona.surface === 'extension-chromium' && newPage.url().startsWith('https://photos.google.com')) {
+            await newPage.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
+          }
+        } catch {
+          // ignore transient page open hooks
         }
-        await ensureImmediateOverrides(newPage, persona);
-        if (userscriptAutoInject && newPage.url().startsWith('https://photos.google.com')) {
-          await injectUserscriptUnderCsp(newPage, DIST_DIR).catch(() => {});
-        }
-        if (persona.surface === 'extension-chromium' && newPage.url().startsWith('https://photos.google.com')) {
-          await newPage.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
-        }
-      } catch {
-        // ignore transient page open hooks
-      }
+      })();
+      newPage.__qaSetupPromise = setupPromise;
     });
 
     if (persona.surface === 'userscript-bookmarklet') {
@@ -549,9 +700,25 @@ async function main() {
           await new Promise((r) => setTimeout(r, 250));
         }
       }
+      if (page.__qaSetupPromise) {
+        await page.__qaSetupPromise.catch(() => {});
+      }
+      if (page.isClosed()) {
+        const alive = context.pages().find((p) => !p.isClosed());
+        if (alive) page = alive;
+      }
       await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
       if (persona.surface === 'extension-chromium' && /^https:\/\/(www\.)?google\.com\/photos/i.test(page.url())) {
         await page.goto('https://photos.google.com/', { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+      }
+      const scopeOpts = getScopeOpts();
+      if (!isInScopeUrl(page.url(), scopeOpts)) {
+        result.offOriginBlockedCount += 1;
+        await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+        if (!isInScopeUrl(page.url(), scopeOpts) && result.targetUrl) {
+          await page.goto(result.targetUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+        }
+        await ensureImmediateOverrides(page, persona);
       }
       if (persona.surface === 'extension-chromium' && page.url().startsWith('https://photos.google.com')) {
         await page.waitForFunction(() => Boolean(window.gptb && document.getElementById('gptb-host')?.shadowRoot), { timeout: 10_000 }).catch(() => {});
@@ -565,22 +732,35 @@ async function main() {
         takeScreenshot: true,
       });
 
-      const t = obs.dom.uxTelemetry;
-      telemetryLog.push({ step, url: obs.dom.url, activeTab: obs.dom.activeTab, ...t });
-      result.telemetrySummary.maxDocOverflowPx = Math.max(result.telemetrySummary.maxDocOverflowPx, t.docOverflowPx);
-      result.telemetrySummary.maxDrawerOverflowPx = Math.max(result.telemetrySummary.maxDrawerOverflowPx, t.drawerOverflowPx);
-      if (t.clippedSamples.length) result.telemetrySummary.clippedEvents.push(...t.clippedSamples);
-      if (t.undersizedTouchCount > result.telemetrySummary.undersizedTouchCountMax) {
-        result.telemetrySummary.undersizedTouchCountMax = t.undersizedTouchCount;
-        result.telemetrySummary.undersizedTouchSamples = t.undersizedTouchSamples;
+      if (obs.dom.isDrawerOpen) result.everOpenedDrawer = true;
+      if (obs.dom.activeTab && !result.visitedTabs.includes(obs.dom.activeTab)) {
+        result.visitedTabs.push(obs.dom.activeTab);
       }
-      if (t.unlabeledControlSamples.length) result.telemetrySummary.unlabeledControlsSeen.push(...t.unlabeledControlSamples);
-      if (t.ignoredRootFontScale) result.telemetrySummary.ignoredRootFontScale = true;
-      if (t.shadowIgnoredRtl) result.telemetrySummary.shadowIgnoredRtl = true;
-      if (t.reducedMotionViolated) result.telemetrySummary.reducedMotionViolated = true;
-      if (t.lowContrastSamples.length) result.telemetrySummary.lowContrastSamples.push(...t.lowContrastSamples);
 
-      const promptText = formatObservationForPrompt(obs, step, effectiveMaxSteps, history, { compact: isOllama });
+      const inScope = isInScopeUrl(obs.dom.url, scopeOpts);
+      const t = obs.dom.uxTelemetry;
+      telemetryLog.push({ step, url: obs.dom.url, inScope, activeTab: obs.dom.activeTab, ...t });
+      if (inScope) {
+        result.telemetrySummary.maxDocOverflowPx = Math.max(result.telemetrySummary.maxDocOverflowPx, t.docOverflowPx);
+        result.telemetrySummary.maxDrawerOverflowPx = Math.max(result.telemetrySummary.maxDrawerOverflowPx, t.drawerOverflowPx);
+        if (t.clippedSamples.length) result.telemetrySummary.clippedEvents.push(...t.clippedSamples);
+        if (t.undersizedTouchCount > result.telemetrySummary.undersizedTouchCountMax) {
+          result.telemetrySummary.undersizedTouchCountMax = t.undersizedTouchCount;
+          result.telemetrySummary.undersizedTouchSamples = t.undersizedTouchSamples;
+        }
+        if (t.unlabeledControlSamples.length) result.telemetrySummary.unlabeledControlsSeen.push(...t.unlabeledControlSamples);
+        if (t.ignoredRootFontScale) result.telemetrySummary.ignoredRootFontScale = true;
+        if (t.shadowIgnoredRtl) result.telemetrySummary.shadowIgnoredRtl = true;
+        if (t.reducedMotionViolated) result.telemetrySummary.reducedMotionViolated = true;
+        if (t.lowContrastSamples.length) result.telemetrySummary.lowContrastSamples.push(...t.lowContrastSamples);
+      }
+
+      const sessionProgress = {
+        everOpenedDrawer: result.everOpenedDrawer,
+        visitedTabs: result.visitedTabs,
+        successfulActions: result.successfulActions,
+      };
+      const promptText = formatObservationForPrompt(obs, step, effectiveMaxSteps, history, { compact: isOllama, sessionProgress });
       const { parsed, model, visionUsed } = await llm.callChatJson({
         systemPrompt,
         userText: promptText,
@@ -617,7 +797,14 @@ async function main() {
       const actionSummary = `${act.type || 'unknown'}${act.ref ? `(${act.ref})` : ''}${realLabel ? ` "${realLabel}"` : ''}`;
       let outcome = 'ok';
 
+      const minSteps = persona.minStepsBeforeFinish ?? 4;
       if (act.type === 'finish_journey') {
+        if (step < minSteps || (!result.everOpenedDrawer && step < effectiveMaxSteps - 1)) {
+          outcome = `Premature finish_journey ignored (step ${step}/${effectiveMaxSteps}, DrawerOpened=${result.everOpenedDrawer}): complete your assigned journeys and open/inspect the Toolbox drawer first.`;
+          history.push({ step, actionSummary, outcome });
+          fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome: 'premature_finish_ignored' })}\n`);
+          continue;
+        }
         result.journeyCompleted = act.completed !== false;
         result.journeySummary = String(act.summary || 'Completed journey');
         fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome: 'finished' })}\n`);
@@ -632,6 +819,7 @@ async function main() {
           title: `Agent could not complete journey: ${result.giveUpDetail.stepStuckOn || persona.id}`,
           severity: 'high',
           category: 'confusing_ux',
+          fromGiveUp: true,
           expected: 'User can figure out and complete the workflow smoothly',
           actual: result.giveUpDetail.reason,
           repro_steps: history.map((h) => h.actionSummary),
@@ -646,6 +834,7 @@ async function main() {
         break;
       }
 
+      let execSucceeded = false;
       try {
         outcome = await executeBrowserAction({
           action: act,
@@ -653,18 +842,25 @@ async function main() {
           context,
           persona,
           baseDocsUrl,
+          scopeOpts,
+          onOffOriginBlocked: () => { result.offOriginBlockedCount += 1; },
           mockState,
           fixtures,
           setUserscriptAutoInject: (v) => { userscriptAutoInject = v; },
           switchActivePage: (p) => { page = p; },
+          realCtrl,
           realLabel,
         });
+        execSucceeded = true;
       } catch (execErr) {
         outcome = `ERROR: ${execErr.message}`;
       }
+      if (execSucceeded && !outcome.startsWith('Skipped off-origin') && !outcome.startsWith('Blocked off-origin')) {
+        result.successfulActions += 1;
+      }
 
-      const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.banners.join('|')}`;
-      const curActSig = `${act.type}:${act.ref || act.key || ''}`;
+      const curStateSig = `${obs.dom.url}|${obs.dom.isDrawerOpen}|${obs.dom.activeTab}|${obs.dom.activeProSection}|${obs.dom.activeTheme}|${obs.dom.scrollY}|${obs.dom.banners.join('|')}`;
+      const curActSig = `${act.type}:${act.ref || act.key || act.direction || ''}`;
       if ((curActSig === lastActionSig && curStateSig === lastStateSig) || realCtrl?.selected || realCtrl?.disabled) {
         repeatCount += 1;
         const altControls = obs.dom.controls
@@ -683,6 +879,7 @@ async function main() {
       fs.appendFileSync(actionsLogPath, `${JSON.stringify({ step, model, visionUsed, thought: parsed.thought, action: act, outcome, issuesCount: stepIssues.length, repeatCount })}\n`);
 
       if (step === effectiveMaxSteps && !result.journeyCompleted) {
+        result.budgetExhausted = true;
         const finalShot = `step-final.jpg`;
         const buf = await page.screenshot({ type: 'jpeg', quality: 50, fullPage: false }).catch(() => null);
         if (buf) {
@@ -690,20 +887,22 @@ async function main() {
           result.screenshots.push(finalShot);
         }
         result.journeySummary = `Reached step budget (${effectiveMaxSteps}) without calling finish_journey`;
-        rawIssues.push({
-          title: `Journey incomplete within ${effectiveMaxSteps} steps on ${persona.id}`,
-          severity: 'high',
-          category: 'confusing_ux',
-          expected: 'End user completes all primary tasks cleanly within step budget',
-          actual: `Last action outcome: ${outcome}`,
-          repro_steps: history.map((h) => `${h.actionSummary} -> ${h.outcome}`),
-          step,
-          personaId: persona.id,
-          surface: persona.surface,
-          browser: persona.browser,
-          url: page.url(),
-          screenshot: buf ? finalShot : null,
-        });
+        if (result.successfulActions < 3 || llm.config.supportsVision) {
+          rawIssues.push({
+            title: `Journey incomplete within ${effectiveMaxSteps} steps on ${persona.id}`,
+            severity: 'high',
+            category: 'confusing_ux',
+            expected: 'End user completes all primary tasks cleanly within step budget',
+            actual: `Last action outcome: ${outcome}`,
+            repro_steps: history.map((h) => `${h.actionSummary} -> ${h.outcome}`),
+            step,
+            personaId: persona.id,
+            surface: persona.surface,
+            browser: persona.browser,
+            url: page.url(),
+            screenshot: buf ? finalShot : null,
+          });
+        }
       }
     }
   } catch (err) {

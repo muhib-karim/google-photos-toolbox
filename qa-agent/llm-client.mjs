@@ -134,7 +134,7 @@ export class LlmClient {
     let stripImage = !this.config.supportsVision || !imageBase64Jpeg;
     let promptText = userText;
     let lastError = null;
-    const effectiveMaxTokens = this.config.provider === 'ollama' ? Math.min(maxTokens, 900) : maxTokens;
+    const effectiveMaxTokens = this.config.provider === 'ollama' ? Math.min(maxTokens, 2000) : maxTokens;
     const effectiveTemp = this.config.provider === 'ollama' ? 0.1 : temperature;
 
     for (let attempt = 0; attempt < 5; attempt++) {

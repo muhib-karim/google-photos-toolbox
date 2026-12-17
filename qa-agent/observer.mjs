@@ -103,32 +103,82 @@ export async function captureObservation(page, options = {}) {
           return txt;
         };
 
+        const isOffOriginExternalLink = (el) => {
+          if (el.tagName.toLowerCase() !== 'a') return false;
+          const rawHref = el.getAttribute('href');
+          if (!rawHref || rawHref.startsWith('#')) return false;
+          try {
+            const u = new URL(el.href, location.href);
+            if (u.protocol === 'http:' || u.protocol === 'https:') {
+              return u.origin !== location.origin && u.origin !== 'https://photos.google.com';
+            }
+            return false;
+          } catch {
+            return false;
+          }
+        };
+
+        const allAuditControls = [];
         const controls = [];
         const seen = new Set();
+        let omittedExternalLinks = 0;
         for (const { el, inShadow } of candidates) {
-          if (seen.has(el) || controls.length >= maxControlsArg) continue;
+          if (seen.has(el)) continue;
           seen.add(el);
-          const ref = `e${controls.length + 1}`;
-          el.setAttribute('data-qa-ref', ref);
           const r = el.getBoundingClientRect();
           const tag = el.tagName.toLowerCase();
           const accName = labelForInput(el).slice(0, 72);
+          const typeAttr = el.getAttribute('type') || undefined;
+          const disabledFlag = ('disabled' in el && Boolean(el.disabled)) || undefined;
+          const selectedFlag = el.getAttribute('aria-selected') === 'true' || undefined;
+          const pressedFlag = el.getAttribute('aria-pressed') === 'true' || undefined;
+          const rect = {
+            x: Math.round(r.left),
+            y: Math.round(r.top),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+          };
+          allAuditControls.push({
+            tag,
+            inShadow,
+            type: typeAttr,
+            name: accName || `(unlabeled ${tag})`,
+            rect,
+          });
+
+          if (isOffOriginExternalLink(el)) {
+            omittedExternalLinks += 1;
+            continue;
+          }
+          if (disabledFlag) continue;
+          if (el.getAttribute('role') === 'tab' && selectedFlag) continue;
+          if (el.hasAttribute('data-pro-section') && pressedFlag) continue;
+          if (controls.length >= maxControlsArg) continue;
+
+          const ref = `e${controls.length + 1}`;
+          el.setAttribute('data-qa-ref', ref);
           const item = {
             ref,
             tag,
             inShadow,
             role: el.getAttribute('role') || undefined,
-            type: el.getAttribute('type') || undefined,
+            type: typeAttr,
             name: accName || `(unlabeled ${tag})`,
-            disabled: ('disabled' in el && Boolean(el.disabled)) || undefined,
-            selected: el.getAttribute('aria-selected') === 'true' || undefined,
-            pressed: el.getAttribute('aria-pressed') === 'true' || undefined,
-            rect: {
-              x: Math.round(r.left),
-              y: Math.round(r.top),
-              w: Math.round(r.width),
-              h: Math.round(r.height),
-            },
+            disabled: disabledFlag,
+            selected: selectedFlag,
+            pressed: pressedFlag,
+            dataAction:
+              el.getAttribute('data-pro-action') ||
+              el.getAttribute('data-pro-section') ||
+              el.getAttribute('data-tab') ||
+              el.getAttribute('data-dash-action') ||
+              el.getAttribute('data-action-ctrl') ||
+              el.getAttribute('data-dr-action') ||
+              el.getAttribute('data-action') ||
+              el.getAttribute('data-role') ||
+              el.id ||
+              undefined,
+            rect,
           };
           if (tag === 'input' || tag === 'textarea' || tag === 'select') {
             if (el.getAttribute('type') === 'checkbox' || el.getAttribute('type') === 'radio') {
@@ -212,21 +262,23 @@ export async function captureObservation(page, options = {}) {
           }
         }
 
-        // Touch targets (<40px on mobile/touch)
+        // Touch targets (<40px on mobile/touch) — audit ALL visible interactive elements
         const undersizedTouch = [];
         if (hasTouchArg) {
-          for (const c of controls) {
+          for (let i = 0; i < allAuditControls.length; i++) {
+            const c = allAuditControls[i];
             if (c.type === 'checkbox' || c.type === 'radio') continue;
             if (c.rect.w < 40 || c.rect.h < 40) {
-              undersizedTouch.push({ ref: c.ref, name: c.name, w: c.rect.w, h: c.rect.h, inShadow: c.inShadow });
+              undersizedTouch.push({ index: i + 1, name: c.name, w: c.rect.w, h: c.rect.h, inShadow: c.inShadow });
             }
           }
         }
 
-        // Unlabeled interactive controls
-        const unlabeled = controls
-          .filter((c) => c.name.startsWith('(unlabeled'))
-          .map((c) => ({ ref: c.ref, tag: c.tag, type: c.type, inShadow: c.inShadow }));
+        // Unlabeled interactive controls — audit ALL visible interactive elements
+        const unlabeled = allAuditControls
+          .map((c, i) => ({ c, index: i + 1 }))
+          .filter(({ c }) => c.name.startsWith('(unlabeled'))
+          .map(({ c, index }) => ({ index, tag: c.tag, type: c.type, inShadow: c.inShadow }));
 
         // Font scaling check (when 200% root font size is tested)
         const shadowHostFontSizePx = shadowHost ? (Number.parseFloat(getComputedStyle(shadowHost).fontSize) || 0) : null;
@@ -368,6 +420,7 @@ export async function captureObservation(page, options = {}) {
           url: location.href,
           title: document.title,
           viewport: { width: window.innerWidth, height: window.innerHeight },
+          scrollY: Math.round(window.scrollY || 0),
           hasShadowHost: Boolean(shadowHost),
           isDrawerOpen,
           activeTab,
@@ -399,6 +452,7 @@ export async function captureObservation(page, options = {}) {
             reducedMotionViolated: Boolean(expectedReducedMotionArg && maxTransitionSec > 0.05),
             lowContrastCount: lowContrastSamples.length,
             lowContrastSamples: lowContrastSamples.slice(0, 5),
+            omittedExternalLinks,
             activeFocused,
           },
         };
@@ -426,12 +480,19 @@ export async function captureObservation(page, options = {}) {
   return { dom, screenshotBase64, screenshotBuffer };
 }
 
-export function formatObservationForPrompt(obs, stepNum, maxSteps, recentHistory = [], { compact = false } = {}) {
+export function formatObservationForPrompt(obs, stepNum, maxSteps, recentHistory = [], { compact = false, sessionProgress = null } = {}) {
   const { dom } = obs;
   const lines = [
     `STEP ${stepNum}/${maxSteps} | URL: ${dom.url} | Viewport: ${dom.viewport.width}x${dom.viewport.height}`,
     `DrawerOpen=${dom.isDrawerOpen}${dom.isDrawerOpen ? ' (modal backdrop covers Showcase page behind it; click Close or press Escape to return to Showcase)' : ''} | ActiveTab=${dom.activeTab ?? 'none'} | ProSection=${dom.activeProSection ?? 'none'} | Theme=${dom.activeTheme ?? 'none'}`,
   ];
+
+  if (sessionProgress) {
+    const stepsLeft = Math.max(0, maxSteps - stepNum);
+    lines.push(
+      `Progress: DrawerOpened=${Boolean(sessionProgress.everOpenedDrawer)} | VisitedTabs=[${(sessionProgress.visitedTabs || []).join(',') || 'none'}] | ActionsDone=${sessionProgress.successfulActions || 0} | StepsLeft=${stepsLeft}${stepsLeft <= 2 ? ' (FINAL STEPS: call finish_journey(completed:true) if core checks passed, or give_up_confused if blocked by a real bug)' : ''}`,
+    );
+  }
 
   if (dom.headings.length) {
     lines.push(`Headings: ${dom.headings.slice(0, compact ? 5 : 10).join(' | ')}`);
