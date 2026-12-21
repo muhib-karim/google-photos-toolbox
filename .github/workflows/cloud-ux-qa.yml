@@ -127,7 +127,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -206,7 +206,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -309,7 +309,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -427,7 +427,7 @@ jobs:
           node-version: 24
 
       - name: Download all QA job artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: collected-artifacts
 
