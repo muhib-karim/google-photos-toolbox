@@ -90,7 +90,7 @@ jobs:
           echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
       - name: Upload built dist and docs artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gptb-built-artifacts
           path: |
@@ -182,7 +182,7 @@ jobs:
 
       - name: Upload baseline E2E evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: baseline-e2e-${{ matrix.os }}-${{ matrix.browser }}
           path: baseline-out/
@@ -293,7 +293,7 @@ jobs:
 
       - name: Upload persona evidence (screenshots, video, telemetry, logs)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: persona-${{ matrix.id }}
           path: qa-agent/artifacts/${{ matrix.id }}/
@@ -345,7 +345,7 @@ jobs:
 
       - name: Upload e2e-inc/e2e artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-explore-evidence
           path: qa-agent/artifacts/e2e-explore/
@@ -405,7 +405,7 @@ jobs:
 
       - name: Upload Rust/WASM parity evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rust-wasm-parity
           path: rust-wasm-out/
@@ -486,7 +486,7 @@ jobs:
 
       - name: Upload unified Cloud End-User QA report & evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cloud-ux-qa-report
           path: |
