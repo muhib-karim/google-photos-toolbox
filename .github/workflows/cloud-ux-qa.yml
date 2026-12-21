@@ -227,7 +227,7 @@ jobs:
           fi
 
       - name: Cache Ollama model (zero-secret fallback)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ runner.os }}-${{ runner.os == 'macOS' && 'qwen2.5-1.5b' || 'qwen2.5-3b' }}-v1
@@ -432,7 +432,7 @@ jobs:
           path: collected-artifacts
 
       - name: Cache Ollama model for Judge (zero-secret fallback)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ runner.os }}-qwen2.5-3b-v1
