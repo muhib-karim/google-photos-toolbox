@@ -676,7 +676,12 @@ async function main() {
         window.browser = {
           tabs: {
             query: async () => [{ id: 1, url: 'https://photos.google.com/' }],
-            create: async ({ url }) => { window.__qaOpenedTab = url; },
+            create: async ({ url }) => {
+              window.__qaOpenedTab = url;
+              // Mirror a real extension popup opening the Photos tab; the popup then
+              // closes itself, so a real page must exist in the context for the runner.
+              setTimeout(() => { try { window.open(url, '_blank'); } catch {} }, 0);
+            },
           },
           scripting: {
             executeScript: async () => { window.__qaExecutedMain = true; },
@@ -708,6 +713,14 @@ async function main() {
           const alive = context.pages().find((p) => !p.isClosed());
           if (alive) { page = alive; break; }
           await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      if (page.isClosed()) {
+        // Every tab closed (e.g. an extension popup that calls window.close() after
+        // opening Photos). Re-open the persona's entry surface instead of crashing.
+        page = await context.newPage();
+        if (result.targetUrl) {
+          await page.goto(result.targetUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
         }
       }
       if (page.__qaSetupPromise) {

@@ -34,7 +34,7 @@ export class DateRestorerEngine {
   validatePayload(raw: unknown, currentAccount?: string): DateRestorePayload {
     let parsed: unknown = raw;
     if (typeof raw === 'string') {
-      try { parsed = JSON.parse(raw); } catch (err) { throw new Error(`Invalid Date Restore JSON: ${errorMessage(err)}`); }
+      try { parsed = JSON.parse(raw); } catch (err) { throw new Error(`Invalid Date Restore JSON: ${errorMessage(err)}`, { cause: err }); }
     }
     if (!isRecord(parsed)) throw new Error('Invalid Date Restore payload: expected a JSON object.');
 

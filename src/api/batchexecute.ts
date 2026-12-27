@@ -158,7 +158,7 @@ export class BatchExecuteTransport {
       if (!responseBody.trim()) throw new Error('Empty response body');
       return { responseBody, latencyMs: Date.now() - startedAt };
     } catch (error) {
-      if (isTimeoutOrAbort(error)) throw new Error(`Request timed out after ${this.requestTimeoutMs / 1000}s`);
+      if (isTimeoutOrAbort(error)) throw new Error(`Request timed out after ${this.requestTimeoutMs / 1000}s`, { cause: error });
       throw error;
     }
   }

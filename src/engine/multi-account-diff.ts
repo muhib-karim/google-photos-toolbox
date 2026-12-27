@@ -30,7 +30,7 @@ export function parseAccountSnapshot(rawText: string): { account: string; items:
   const trimmed = rawText.trim();
   if (!trimmed) throw new Error('Account snapshot input is empty.');
   let parsed: unknown;
-  try { parsed = JSON.parse(trimmed); } catch (err) { throw new Error(`Invalid snapshot JSON: ${err instanceof Error ? err.message : String(err)}`); }
+  try { parsed = JSON.parse(trimmed); } catch (err) { throw new Error(`Invalid snapshot JSON: ${err instanceof Error ? err.message : String(err)}`, { cause: err }); }
 
   if (Array.isArray(parsed)) {
     return { account: 'imported-account', items: parsed.filter((x): x is MediaItem => isRecord(x) && typeof x.mediaKey === 'string') };

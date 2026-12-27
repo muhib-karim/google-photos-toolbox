@@ -6,7 +6,22 @@
     <title>Google Photos Toolbox v3.0: Columnar Bitset Indexer, 7 Pro Engines &amp; 500k Sandbox</title>
     <meta name="description" content="100% client-side, zero-dependency Google Photos bulk organizer, Columnar Bitset &amp; Chunked IDB v2 indexer, Transferable Web Worker deduplicator, Multi-Account Diff, Burst/ROI Triage, Playbooks, Immich bridge, and Takeout reconciler." />
     <meta name="theme-color" content="#0c0e14" />
-    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Google Photos Toolbox" />
+    <meta property="og:title" content="Google Photos Toolbox — Organize 500,000 photos in milliseconds" />
+    <meta property="og:description" content="100% client-side, zero-dependency Google Photos workbench: bulk organize, dedupe, forecast quota and migrate 50,000–500,000+ photos without leaving your browser." />
+    <meta property="og:url" content="https://muhib-karim.github.io/google-photos-toolbox/" />
+    <meta property="og:image" content="https://muhib-karim.github.io/google-photos-toolbox/assets/brand/og-image.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta property="og:image:alt" content="Google Photos Toolbox — Organize 500,000 photos in milliseconds" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Google Photos Toolbox — Organize 500,000 photos in milliseconds" />
+    <meta name="twitter:description" content="100% client-side Google Photos workbench: filter, dedupe, forecast quota and migrate 500,000+ photos in your browser." />
+    <meta name="twitter:image" content="https://muhib-karim.github.io/google-photos-toolbox/assets/brand/og-image.png" />
+    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
     <style>
       @font-face {
         font-family: 'Plus Jakarta Sans';
@@ -254,6 +269,11 @@
       .hero {
         padding-block: 44px 56px;
       }
+      .hero-lockup { margin: 0 auto 20px; }
+      .hero-lockup img { display: block; width: min(420px, 84vw); height: auto; margin: 0 auto; }
+      .poster-figure { margin: 0 0 24px; }
+      .poster-figure img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--border); }
+      .poster-figure figcaption { margin-top: 10px; font-size: var(--text-sm); color: var(--muted); text-align: center; }
       .hero-intro {
         text-align: center;
         max-width: 860px;
@@ -1085,6 +1105,7 @@
         <section class="hero">
           <div class="container">
             <div class="hero-intro">
+              <div class="hero-lockup"><img src="./assets/brand/logo-lockup-dark.png" alt="Google Photos Toolbox — v3.0 Pro, Open Source, MIT" width="1440" height="280" fetchpriority="high" /></div>
               <h1>Organize 500,000 photos in milliseconds</h1>
               <p class="hero-sub">
                 A local Google Photos workbench for instant filtering, visual deduplication, quota forecasting, and safe bulk actions directly inside your browser.
@@ -1171,6 +1192,11 @@
               <h2>Verified performance from 50k to 500k libraries</h2>
               <p class="section-desc">Deterministic x86_64 measurements (AMD EPYC 7B12, Node v22.23.5, <code>pnpm bench</code>) comparing legacy GPTK v3.3.1 and IDB v1 algorithms against Google Photos Toolbox v3.0.0.</p>
             </div>
+
+            <figure class="poster-figure">
+              <img src="./assets/brand/poster.png" alt="Google Photos Toolbox v3.0 architecture: Columnar Bitsets, online MIH, chunked IndexedDB v2, worker offload, 7 Pro engines, and measured benchmark gains across Chrome MV3, Firefox XPI, userscript, and bookmarklet targets." width="2560" height="1360" loading="lazy" />
+              <figcaption>v3.0 Pro architecture at a glance — five local engines, measured gains, and four shipped cross-platform targets.</figcaption>
+            </figure>
 
             <div class="panel">
               <div class="bench-switcher-head">

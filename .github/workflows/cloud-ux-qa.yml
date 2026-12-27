@@ -42,7 +42,7 @@ jobs:
       target_url: ${{ steps.target.outputs.url }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -90,7 +90,7 @@ jobs:
           echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
       - name: Upload built dist and docs artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gptb-built-artifacts
           path: |
@@ -124,10 +124,10 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -182,7 +182,7 @@ jobs:
 
       - name: Upload baseline E2E evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: baseline-e2e-${{ matrix.os }}-${{ matrix.browser }}
           path: baseline-out/
@@ -203,10 +203,10 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -227,7 +227,7 @@ jobs:
           fi
 
       - name: Cache Ollama model (zero-secret fallback)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ runner.os }}-${{ runner.os == 'macOS' && 'qwen2.5-1.5b' || 'qwen2.5-3b' }}-v1
@@ -252,8 +252,10 @@ jobs:
             brew install ollama
             MODEL="qwen2.5:1.5b"
           else
-            echo "Ollama fallback not configured on Windows runner; requires BYOK secret."
-            exit 0
+            # Windows runner: silent per-user install, then serve from the install dir.
+            curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://ollama.com/download/OllamaSetup.exe -o /tmp/OllamaSetup.exe
+            /tmp/OllamaSetup.exe /VERYSILENT /NORESTART /SUPPRESSMSGBOXES
+            export PATH="$LOCALAPPDATA/Programs/Ollama:$PATH"
           fi
           export OLLAMA_HOST=127.0.0.1:11434
           export OLLAMA_MODELS="$HOME/.ollama/models"
@@ -293,7 +295,7 @@ jobs:
 
       - name: Upload persona evidence (screenshots, video, telemetry, logs)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: persona-${{ matrix.id }}
           path: qa-agent/artifacts/${{ matrix.id }}/
@@ -306,10 +308,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gptb-built-artifacts
 
@@ -345,7 +347,7 @@ jobs:
 
       - name: Upload e2e-inc/e2e artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-explore-evidence
           path: qa-agent/artifacts/e2e-explore/
@@ -358,7 +360,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -405,7 +407,7 @@ jobs:
 
       - name: Upload Rust/WASM parity evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rust-wasm-parity
           path: rust-wasm-out/
@@ -419,7 +421,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v7
@@ -427,12 +429,12 @@ jobs:
           node-version: 24
 
       - name: Download all QA job artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: collected-artifacts
 
       - name: Cache Ollama model for Judge (zero-secret fallback)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ runner.os }}-qwen2.5-3b-v1
@@ -486,7 +488,7 @@ jobs:
 
       - name: Upload unified Cloud End-User QA report & evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cloud-ux-qa-report
           path: |
@@ -496,7 +498,7 @@ jobs:
 
       - name: Post or update sticky PR comment
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('node:fs');

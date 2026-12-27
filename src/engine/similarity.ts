@@ -493,15 +493,17 @@ export function findExactDuplicates(items: MediaItem[]): SimilarityCluster[] {
 }
 
 function rasterizeToRgba(src: CanvasImageSource, w: number, h: number): { rgba: Uint8ClampedArray; width: number; height: number } | null {
-  let ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
+  let ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   if (typeof OffscreenCanvas === 'function') {
-    ctx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('Failed to acquire OffscreenCanvas 2D context');
+    const offCtx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+    if (!offCtx) throw new Error('Failed to acquire OffscreenCanvas 2D context');
+    ctx = offCtx;
   } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
-    ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('Failed to acquire HTMLCanvasElement 2D context');
+    const domCtx = c.getContext('2d', { willReadFrequently: true });
+    if (!domCtx) throw new Error('Failed to acquire HTMLCanvasElement 2D context');
+    ctx = domCtx;
   } else return null;
   ctx.drawImage(src, 0, 0, w, h);
   return { rgba: ctx.getImageData(0, 0, w, h).data, width: w, height: h };

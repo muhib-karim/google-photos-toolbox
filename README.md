@@ -1,64 +1,41 @@
 <p align="center">
-  <img src="docs/assets/brand/banner.png" alt="Google Photos Toolbox v3.0 Pro Banner" width="100%" />
-</p>
-
-<p align="center">
   <a href="https://muhib-karim.github.io/google-photos-toolbox/">
-    <img src="docs/assets/brand/btn-site.svg" alt="Live 50k Sandbox" height="34" />
-  </a>
-  &nbsp;
-  <a href="docs/INSTALL.md">
-    <img src="docs/assets/brand/btn-install.svg" alt="Desktop & Mobile Install" height="34" />
-  </a>
-  &nbsp;
-  <a href="#reproducible-dual-architecture-benchmarks">
-    <img src="docs/assets/brand/btn-benchmarks.svg" alt="Benchmarks" height="34" />
-  </a>
-  &nbsp;
-  <a href="SECURITY.md">
-    <img src="docs/assets/brand/btn-security.svg" alt="Security" height="34" />
+    <img src="docs/assets/brand/banner.png" alt="Google Photos Toolbox — Organize 500,000 photos in milliseconds, 100% client-side" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
-  </a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/codeql.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/codeql.yml?branch=main&style=flat-square&label=CodeQL" alt="CodeQL Status" />
-  </a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/cloud-ux-qa.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/cloud-ux-qa.yml?branch=main&style=flat-square&label=Cloud%20Agent%20QA" alt="Cloud Agent QA Status" />
-  </a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest">
-    <img src="https://img.shields.io/github/v/release/muhib-karim/google-photos-toolbox?style=flat-square&color=34d399" alt="Latest Release" />
-  </a>
-  <img src="https://img.shields.io/badge/Dependencies-0_runtime-4f8cff?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/ISTQB_Tests-235%2F235_PASS_(15_Suites)-34d399?style=flat-square" alt="235 ISTQB Tests" />
-  <img src="https://img.shields.io/badge/Real_Browser_E2E-73%2F73_PASS_(Chromium%2FFirefox%2FWebKit)-8b5cf6?style=flat-square" alt="73/73 Real Browser E2E" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-fbbf24?style=flat-square" alt="MIT License" />
-  </a>
-  <br />
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases"><img src="https://img.shields.io/github/downloads/muhib-karim/google-photos-toolbox/total?style=for-the-badge&color=22C55E&label=Total%20Downloads" alt="Total Downloads"></a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/google-photos-toolbox?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars"></a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/network/members"><img src="https://img.shields.io/github/forks/muhib-karim/google-photos-toolbox?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/muhib-karim/google-photos-toolbox/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="https://buymeacoffee.com/muhib.karim"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest"><img src="https://img.shields.io/github/v/release/muhib-karim/google-photos-toolbox?style=flat-square&color=2563eb" alt="Latest release" /></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases"><img src="https://img.shields.io/github/downloads/muhib-karim/google-photos-toolbox/total?style=flat-square&color=34d399" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/tests-235%20passing-34d399?style=flat-square" alt="235 tests passing" />
+  <img src="https://img.shields.io/badge/E2E-73%2F73%20Chromium%20%C2%B7%20Firefox%20%C2%B7%20WebKit-34d399?style=flat-square" alt="73/73 browser E2E" />
+  <img src="https://img.shields.io/badge/runtime%20deps-0-9aa6bc?style=flat-square" alt="Zero runtime dependencies" />
 </p>
 
-# Google Photos Toolbox `v3.0` Pro
+<p align="center">
+  <img src="docs/assets/brand/logo-mark.svg" alt="Google Photos Toolbox logo" width="88" height="88" />
+</p>
+
+<h1 align="center">Google Photos Toolbox <code>v3.0</code> Pro</h1>
+
+<p align="center">
+  <a href="https://muhib-karim.github.io/google-photos-toolbox/"><strong>Live 50k Sandbox</strong></a> ·
+  <a href="https://muhib-karim.github.io/google-photos-toolbox/privacy.html"><strong>Privacy Policy</strong></a> ·
+  <a href="docs/INSTALL.md"><strong>Install Guide</strong></a> ·
+  <a href="docs/CHROME_WEB_STORE.md"><strong>Store Pack</strong></a>
+</p>
 
 **Ultra-fast, zero-dependency, 100% client-side bulk organizer, Columnar Bitset & Chunked IDB v2 indexer, Transferable Web Worker deduplicator, Immich/PhotoPrism migration bridge, Takeout cloud reconciler, cross-account diff, burst/ROI triage, automation playbooks, and quota forecaster — built for Desktop AND Mobile browsers up to 500k+ items.**
 
-> **[Try the Live 50,000-Photo Interactive Sandbox →](https://muhib-karim.github.io/google-photos-toolbox/)**
-> Open the real Shadow DOM Toolbox drawer right in your browser (Desktop or Mobile Sheet Preview), explore Quota Forecasting & all **7 Pro Tools** live, and benchmark 50,000 synthetic photos on your own CPU — no sign-in required.
+> **[Try the Live 50,000-Photo Interactive Sandbox →](https://muhib-karim.github.io/google-photos-toolbox/)** — open the real Shadow DOM Toolbox drawer in your browser (desktop or mobile sheet preview), explore quota forecasting and all 7 Pro Tools live, and benchmark 50,000 synthetic photos on your own CPU. No sign-in required.
 
 ---
 
 ## Core Capabilities (`v3.0` Pro Toolbox)
 
-Everything runs **100% locally in your browser tab** (`94.46 KiB` gzipped userscript, `0` runtime dependencies, `0` external servers — plus an optional Node/library Rust/WASM parity layer in [`rust/gptb-wasm`](rust/gptb-wasm) tree-shaken cleanly out of standalone browser bundles):
+Everything runs **100% locally in your browser tab** (`94.88 KiB` gzipped userscript, `0` runtime dependencies, `0` external servers — plus an optional Node/library Rust/WASM parity layer in [`rust/gptb-wasm`](rust/gptb-wasm) tree-shaken cleanly out of standalone browser bundles):
 
 - **Columnar Bitsets, Online MIH & Transferable Web Workers (`columnar-index.ts`, `similarity.ts`, `worker-pool.ts`, `idb-index.ts`)**: Structure-of-Arrays `Uint32Array` bitsets + 256-item block zone maps + prefix/extension bitsets filter **50,000 items in 1.91 ms** (**27.2× faster CPU** / **4,386.8×** repeat query vs legacy waves); lossless exact-hash collapse + online 4×16 64-bit MIH clusters 10k images in **21.94 ms** (**13.1×** Node / **18–90×** browser); `ComputeWorkerPool` offloads similarity hashing via a named `'gptb_worker'` Trusted Types policy & zero-copy `ArrayBuffer` transfers with automatic CSP fallback; and **Chunked Page-Packed IDB v2** packs 2,048 items per record (**4.3× faster** 25k write + reopen read).
 - **Migration Bridge (Immich / PhotoPrism / ExifTool Sidecars)**: Export your local IndexedDB library as an **Immich v1 Migration Manifest** (+ auto-generated zero-dep Node 22+ `immich-sync-albums.mjs` album restore script), **PhotoPrism / ExifTool `-json=` sidecar array** (with basename & leading-`-` CLI-spoofing guards), or **OWASP formula-safe Portable CSV/JSON**, complete with a live Pre-Flight Completeness Meter.
@@ -192,11 +169,11 @@ Every release is verified to **ISTQB / ISO/IEC/IEEE 29119** standards (**235/235
 
 | Target | File | Raw Size | Gzipped / Archive |
 | --- | --- | ---: | ---: |
-| **Universal Userscript** | `dist/google-photos-toolbox.user.js` | 301.10 KiB | **94.46 KiB gzip** |
-| **Chromium MV3 Extension (CWS Ready)** | `dist/google-photos-toolbox-chromium-mv3.zip` | 105.82 KiB | Complete `.zip` w/ 16/32/48/128 PNG icons |
-| **Firefox Desktop + Android (Native `MAIN`)** | `dist/google-photos-toolbox-firefox.xpi` | 105.85 KiB | Complete `.xpi` w/ `gecko_android` ≥ 128 |
+| **Universal Userscript** | `dist/google-photos-toolbox.user.js` | 302.34 KiB | **94.88 KiB gzip** |
+| **Chromium MV3 Extension (CWS Ready)** | `dist/google-photos-toolbox-chromium-mv3.zip` | 103.90 KiB | Complete `.zip` w/ 16/32/48/128 PNG icons |
+| **Firefox Desktop + Android (Native `MAIN`)** | `dist/google-photos-toolbox-firefox.xpi` | 103.93 KiB | Complete `.xpi` w/ `gecko_android` ≥ 128 |
 | **Stock Mobile Bookmarklet** | `dist/bookmarklet-loader.txt` | **0.42 KiB** | 432 bytes (CSP-nonce + Trusted Types loader) |
-| **Live 50k Showcase Bundle** | `docs/demo-bundle.js` | 314.15 KiB | **99.84 KiB gzip** |
+| **Live 50k Showcase Bundle** | `docs/demo-bundle.js` | 316.12 KiB | **100.48 KiB gzip** |
 
 > **Honest Engineering Note:** Client-side Columnar Bitset filtering (`1.91 ms` on 50k items), Chunked IDB v2 (`4.3×`), Online MIH clustering + Transferable Web Workers (`13.1×–90×`), Quota Forecasting, Burst & ROI Triage, Multi-Account Diff, Playbook simulation, RingLog rendering (`190.7×`), and HTTP multiplexing deliver real, reproducible speedups. However, **cold first-time library ingestion** and **bulk server mutations** (trashing, archiving, timestamp writes) remain fundamentally bounded by Google Photos' own server processing time and per-account rate limits. Toolbox uses AIMD adaptive concurrency and jittered backoff to run right at Google's safe throughput ceiling without triggering 429 failures.
 
@@ -259,6 +236,21 @@ const playbooks = await window.gptb.core.getPlaybooks();
 const sim = await window.gptb.core.simulatePlaybook(playbooks[0]);
 console.log(sim.totalMatchedItems, sim.totalReclaimableBytes);
 ```
+
+---
+
+## Brand, Press & Store Assets
+
+All brand artwork lives in [`docs/assets/brand/`](docs/assets/brand/) and is generated deterministically by `node scripts/render-brand.mjs` in the **Optical Obsidian** palette (`DESIGN.md`):
+
+| Asset | File | Use |
+| --- | --- | --- |
+| Aperture mark (vector) | [`docs/assets/brand/logo-mark.svg`](docs/assets/brand/logo-mark.svg) | Favicon, extension identity, inline UI |
+| Horizontal lockup | [`docs/assets/brand/logo-lockup-dark.png`](docs/assets/brand/logo-lockup-dark.png) · [`logo-lockup-light.png`](docs/assets/brand/logo-lockup-light.png) | README / press / light & dark decks |
+| Repository banner | [`docs/assets/brand/banner.png`](docs/assets/brand/banner.png) (2560×840) | README header & social cards |
+| Architecture poster | [`docs/assets/brand/poster.png`](docs/assets/brand/poster.png) (2560×1360) | Overview, slides, store listing |
+| Social / Open Graph card | [`docs/assets/brand/og-image.png`](docs/assets/brand/og-image.png) (1280×640) | GitHub social preview, og:image, X card |
+| Store promo tiles | [`docs/assets/store/`](docs/assets/store/) | Chrome Web Store 440×280 / 1400×560 + five 1280×800 screenshots |
 
 ---
 

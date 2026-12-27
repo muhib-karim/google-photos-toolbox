@@ -78,7 +78,7 @@ export function validatePlaybook(pb: AutomationPlaybook): string | null {
 
 export function parsePlaybookJson(rawText: string): AutomationPlaybook {
   let parsed: unknown;
-  try { parsed = JSON.parse(rawText.trim()); } catch (err) { throw new Error(`Invalid playbook JSON: ${err instanceof Error ? err.message : String(err)}`); }
+  try { parsed = JSON.parse(rawText.trim()); } catch (err) { throw new Error(`Invalid playbook JSON: ${err instanceof Error ? err.message : String(err)}`, { cause: err }); }
   if (!isRecord(parsed)) throw new Error('Playbook JSON must be an object.');
   const pb = parsed as unknown as AutomationPlaybook;
   const err = validatePlaybook(pb);

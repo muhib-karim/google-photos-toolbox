@@ -46,9 +46,10 @@ function blendPixel(buf, idx, r, g, b, alpha) {
 
 function renderIconPng(size) {
   const rgba = Buffer.alloc(size * size * 4), half = size / 2, pad = size * 0.06, rad = size * 0.24;
+  // Optical Obsidian brand mark: flat chromatic petals (matches docs/assets/brand/logo.svg).
   const petals = [
-    [0.5, 0.29, 0.16, 0.18, 59, 130, 246], [0.71, 0.5, 0.18, 0.16, 16, 185, 129],
-    [0.5, 0.71, 0.16, 0.18, 245, 158, 11], [0.29, 0.5, 0.18, 0.16, 244, 63, 94],
+    [0.5, 0.29, 0.16, 0.18, 96, 165, 250], [0.71, 0.5, 0.18, 0.16, 52, 211, 153],
+    [0.5, 0.71, 0.16, 0.18, 251, 191, 36], [0.29, 0.5, 0.18, 0.16, 251, 113, 133],
   ];
 
   for (let y = 0; y < size; y++) {
@@ -59,9 +60,8 @@ function renderIconPng(size) {
       const bgCov = Math.max(0, Math.min(1, 0.5 - bgDist));
       if (bgCov <= 0) continue;
 
-      const t = (nx + ny) * 0.5;
-      blendPixel(rgba, idx, 13 + t * 18, 19 + t * 22, 34 + t * 30, bgCov);
-      if (bgDist > -size * 0.045 && bgDist <= 0) blendPixel(rgba, idx, 148, 163, 184, 0.22 * bgCov);
+      blendPixel(rgba, idx, 17, 21, 32, bgCov);
+      if (bgDist > -size * 0.045 && bgDist <= 0) blendPixel(rgba, idx, 255, 255, 255, 0.16 * bgCov);
 
       for (const [cx, cy, rx, ry, r, g, b] of petals) {
         const cov = Math.max(0, Math.min(1, 0.5 - (Math.hypot((nx - cx) / rx, (ny - cy) / ry) - 1) * size * 0.14));
@@ -70,9 +70,11 @@ function renderIconPng(size) {
 
       const dc = Math.hypot(nx - 0.5, ny - 0.5);
       const hole = Math.max(0, Math.min(1, 0.5 - (dc - 0.14) * size));
-      if (hole > 0) blendPixel(rgba, idx, 15, 23, 42, hole * bgCov);
+      if (hole > 0) blendPixel(rgba, idx, 12, 14, 20, hole * bgCov);
       const ring = Math.max(0, Math.min(1, 0.5 - (Math.abs(dc - 0.12) - 0.028) * size));
-      if (ring > 0) blendPixel(rgba, idx, 248, 250, 252, ring * bgCov);
+      if (ring > 0) blendPixel(rgba, idx, 245, 247, 251, ring * bgCov);
+      const dot = Math.max(0, Math.min(1, 0.5 - (dc - 0.035) * size));
+      if (dot > 0) blendPixel(rgba, idx, 37, 99, 235, dot * bgCov);
     }
   }
 

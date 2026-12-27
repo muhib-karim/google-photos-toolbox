@@ -955,7 +955,8 @@ describe('ToolboxApp Shadow DOM Integration', () => {
   });
 
   it('switches sources, filters albums via AlbumPicker, runs Dry-Run preview with cluster badges, and executes inline 2-step confirmation without window.confirm', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    const confirmSpy = vi.fn(() => true);
+    Object.defineProperty(window, 'confirm', { value: confirmSpy, configurable: true, writable: true });
     const core = createMockCore();
     app = new ToolboxApp(core as unknown as ToolboxCore);
     app.mount();
@@ -1145,7 +1146,8 @@ describe('ToolboxApp Shadow DOM Integration', () => {
   });
 
   it('switches across all 7 Pro Tools sub-sections and executes Migration, Takeout, Duplicate Merge, Shared Audit, Multi-Account, Burst Triage, and Playbooks flows', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    const confirmSpy = vi.fn(() => true);
+    Object.defineProperty(window, 'confirm', { value: confirmSpy, configurable: true, writable: true });
     const core = createMockCore();
     const sampleTakeoutJson = JSON.stringify([
       { SourceFile: 'IMG_BEST.jpg', DateTimeOriginal: '2022:07:04 15:30:00' },

@@ -534,7 +534,7 @@ export class LibraryIndexStore {
   async getStats(): Promise<IndexStats> {
     await this.ensureInit();
     let mediaItems: MediaItem[], albumCount: number, hashCount: number;
-    let lastFullSyncAt: number | null = null, lastDeltaSyncAt: number | null = null;
+    let lastFullSyncAt: number | null, lastDeltaSyncAt: number | null;
 
     if (this.useIdb) {
       const [mediaMap, hashMap] = await Promise.all([this.ensureMediaLoaded(), this.ensureHashesLoaded()]);

@@ -114,6 +114,10 @@ function isUncorroboratedOllamaAgentIssue(item, personaMap) {
 }
 
 function personaHasRealFailure(persona) {
+  // A persona that never got to run (LLM credential blocker or harness crash) is an
+  // infrastructure limitation tracked in `blockers`, not a product failure. Counting it
+  // here would fabricate cross-surface parity findings against clean runs.
+  if (!persona || persona.llmBlocked || persona.harnessError) return false;
   return Boolean(
     hasPersonaTelemetryFailure(persona) ||
     hasUnexpectedRuntimeError(persona) ||

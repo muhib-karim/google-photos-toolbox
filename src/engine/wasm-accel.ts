@@ -538,7 +538,7 @@ export function computeQuotaBurnFlat(
   const recent3Avg = recent3Len > 0 ? recent3Total / recent3Len : 0;
   const prior3Avg = priorLen > 0 ? prior3Total / priorLen : 0;
 
-  let monthlyBurnBytes = 0;
+  let monthlyBurnBytes: number;
   if (activeCount === 0) {
     monthlyBurnBytes = 0;
   } else if (recent3Total > 0 && prior3Total > 0) {
@@ -547,7 +547,7 @@ export function computeQuotaBurnFlat(
     monthlyBurnBytes = Math.round(activeSum / activeCount);
   }
 
-  let trendCode = 0;
+  let trendCode: number;
   if (activeCount < 2) {
     trendCode = 0;
   } else if (prior3Avg === 0) {
@@ -572,8 +572,8 @@ export function computeQuotaBurnFlat(
   const remaining = Math.max(0, avail - used);
   const usedPercent = avail > 0 ? Math.min(100, Math.max(0, (used / avail) * 100)) : 0;
 
-  let statusCode = 0;
-  let daysUntilFull = -1;
+  let statusCode: number;
+  let daysUntilFull: number;
   if (avail <= 0) {
     statusCode = 0;
     daysUntilFull = -1;

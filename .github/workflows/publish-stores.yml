@@ -1,0 +1,125 @@
+name: Publish to Chrome Web Store & Firefox AMO
+
+# Manual dispatch or on a published GitHub Release.
+# Requires repository secrets (add them under Settings → Secrets and variables → Actions):
+#   CHROME_EXTENSION_ID, CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN
+#   AMO_JWT_ISSUER, AMO_JWT_SECRET
+# Jobs skip cleanly when their secrets are absent, so the workflow is safe to leave enabled.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Store target'
+        type: choice
+        default: 'all'
+        options: ['all', 'chrome', 'firefox']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-stores
+  cancel-in-progress: false
+
+jobs:
+  chrome-web-store:
+    name: Upload & publish Chrome MV3 extension
+    if: ${{ github.event_name == 'release' || inputs.target == 'all' || inputs.target == 'chrome' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies & build artifacts
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Check Chrome Web Store credentials
+        id: creds
+        env:
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          if [ -n "$CHROME_EXTENSION_ID$CHROME_CLIENT_ID$CHROME_CLIENT_SECRET$CHROME_REFRESH_TOKEN" ] \
+             && [ -n "$CHROME_EXTENSION_ID" ] && [ -n "$CHROME_CLIENT_ID" ] \
+             && [ -n "$CHROME_CLIENT_SECRET" ] && [ -n "$CHROME_REFRESH_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Chrome Web Store skipped::Missing CHROME_* repository secrets; upload dist/google-photos-toolbox-chromium-mv3.zip manually or add the secrets."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload package to Chrome Web Store
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          npx --yes chrome-webstore-upload-cli@3 upload \
+            --source dist/google-photos-toolbox-chromium-mv3.zip \
+            --extension-id "$EXTENSION_ID" \
+            --client-id "$CLIENT_ID" \
+            --client-secret "$CLIENT_SECRET" \
+            --refresh-token "$REFRESH_TOKEN"
+      - name: Publish submitted Chrome Web Store version
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          npx --yes chrome-webstore-upload-cli@3 publish \
+            --extension-id "$EXTENSION_ID" \
+            --client-id "$CLIENT_ID" \
+            --client-secret "$CLIENT_SECRET" \
+            --refresh-token "$REFRESH_TOKEN"
+
+  firefox-amo:
+    name: Sign & submit Firefox XPI (AMO listed)
+    if: ${{ github.event_name == 'release' || inputs.target == 'all' || inputs.target == 'firefox' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies & build artifacts
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Check AMO credentials
+        id: creds
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Firefox AMO skipped::Missing AMO_JWT_ISSUER / AMO_JWT_SECRET repository secrets; submit dist/google-photos-toolbox-firefox.xpi manually or add the secrets."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Sign & submit to Mozilla Add-ons (listed)
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext@8 sign \
+            --source-dir=dist/extension-firefox \
+            --artifacts-dir=web-ext-artifacts \
+            --channel=listed \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET"

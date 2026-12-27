@@ -323,7 +323,7 @@ export function parseTakeoutInput(rawText: string): ParsedTakeoutInput {
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return parseFixerCsv(trimmed);
 
   let parsed: unknown;
-  try { parsed = JSON.parse(trimmed); } catch (err) { throw new Error(`Failed to parse Takeout JSON input: ${errorMessage(err)}`); }
+  try { parsed = JSON.parse(trimmed); } catch (err) { throw new Error(`Failed to parse Takeout JSON input: ${errorMessage(err)}`, { cause: err }); }
   const warnings: string[] = [];
 
   if (Array.isArray(parsed)) return parseJsonArrayList(parsed, warnings);

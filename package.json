@@ -35,19 +35,21 @@
     "build:wasm": "wasm-pack build rust/gptb-wasm --release --target nodejs --out-dir pkg-node && wasm-pack build rust/gptb-wasm --release --target web --out-dir pkg-web",
     "bench": "node benchmarks/bench.mjs",
     "bench:rust": "node benchmarks/bench_rust_accel.mjs",
-    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "brand": "node scripts/render-brand.mjs"
   },
   "dependencies": {},
   "devDependencies": {
-    "@eslint/js": "^9.25.0",
-    "@types/node": "^26.6.11",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "26.6.12",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "fake-indexeddb": "^6.0.0",
     "globals": "^17.15.0",
     "happy-dom": "^21.0.4",
+    "playwright": "^1.66.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.31.1",
-    "vitest": "^3.1.2"
+    "typescript-eslint": "~8.76.0",
+    "vitest": "^5.1.2"
   }
 }

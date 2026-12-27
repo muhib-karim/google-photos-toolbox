@@ -68,7 +68,7 @@ function generateSyntheticLibrary(count = 50_000) {
       videoRate = win.videoRate; fourKRate = win.fourKRate;
     } else ts = Math.floor(twelveMonthsStart - 1000 - rng() * olderSpanMs);
 
-    let isVideo = r < videoRate;
+    const isVideo = r < videoRate;
     const isLive = !isVideo && r < videoRate + 0.08;
     const isShot = !isVideo && !isLive && r < videoRate + 0.22;
     const isArchived = rng() < 0.08, isPartialUpload = rng() < 0.004;
@@ -106,7 +106,7 @@ function generateSyntheticLibrary(count = 50_000) {
       w0 = cWordA[cid]; w1 = cWordB[cid];
       if (member === 0) {
         if (cid === 0) {
-          isVideo = true; fileName = `PXL_${stamp}_HARBOUR_4K.mp4`; size = 148 * 1048576;
+          fileName = `PXL_${stamp}_HARBOUR_4K.mp4`; size = 148 * 1048576;
           resWidth = 3840; resHeight = 2160; duration = 142_000;
           takesUpSpace = isOriginalQuality = true; isFavorite = false; descriptionFull = ''; geoLocation = undefined;
         } else if (cid < 155) {
@@ -153,7 +153,6 @@ function generateSyntheticLibrary(count = 50_000) {
       }
     } else if (i < dupClusters * 4 + 3_190) {
       const relB = i - (dupClusters * 4 + 2_950), bGroup = Math.floor(relB / 4), bMember = relB % 4;
-      isVideo = false;
       ts = now - (30 + bGroup) * 86_400_000 + bGroup * 10_000 + bMember * 1_200;
       createdTs = ts + 3_000;
       fileName = `PXL_${stamp}_BURST_${bGroup}_${bMember}.jpg`;
