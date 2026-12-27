@@ -1,0 +1,43 @@
+name: Preview exact extension release assets
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Released stable tag to verify
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Released stable tag to verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.repository == 'muhib-karim/google-photos-toolbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify released Chrome and Firefox packages without store writes
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p verified-dist
+          gh api --method GET "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > verified-release.json
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verified-dist \
+            --pattern google-photos-toolbox-chromium-mv3.zip \
+            --pattern google-photos-toolbox-firefox.xpi \
+            --pattern SHA256SUMS.txt
+          python3 tools/check_extension_release.py "$TAG" verified-dist verified-release.json | tee -a "$GITHUB_STEP_SUMMARY"
