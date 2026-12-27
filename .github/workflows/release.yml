@@ -44,3 +44,12 @@ jobs:
             dist/bookmarklet-loader.txt
             dist/bookmarklet-inline.txt
             dist/SHA256SUMS.txt
+
+  preview-store-assets:
+    needs: release
+    if: github.repository == 'muhib-karim/google-photos-toolbox' && !contains(github.ref_name, '-')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/store-preflight.yml
+    with:
+      tag: ${{ github.ref_name }}
