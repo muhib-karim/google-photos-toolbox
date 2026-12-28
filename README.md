@@ -7,11 +7,11 @@
 <p align="center">
   <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest"><img src="docs/badge-release.svg" alt="Latest release" /></a>
   <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/LICENSE"><img src="docs/badge-license-mit.svg" alt="MIT License" /></a>
   <a href="https://github.com/muhib-karim/google-photos-toolbox/releases"><img src="docs/badge-downloads.svg" alt="Downloads" /></a>
-  <img src="https://img.shields.io/badge/tests-235%20passing-34d399?style=flat-square" alt="235 tests passing" />
-  <img src="https://img.shields.io/badge/E2E-73%2F73%20Chromium%20%C2%B7%20Firefox%20%C2%B7%20WebKit-34d399?style=flat-square" alt="73/73 browser E2E" />
-  <img src="https://img.shields.io/badge/runtime%20deps-0-9aa6bc?style=flat-square" alt="Zero runtime dependencies" />
+  <img src="docs/badge-tests-235-passing.svg" alt="235 tests passing" />
+  <img src="docs/badge-e2e-73-73-chromium-firefox-webkit.svg" alt="73/73 browser E2E" />
+  <img src="docs/badge-runtime-deps-0.svg" alt="Zero runtime dependencies" />
 </p>
 
 <p align="center">
