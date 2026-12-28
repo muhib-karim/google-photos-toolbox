@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="20" viewBox="0 0 260 20" role="img" aria-label="E2E: 73/73 Chromium · Firefox · WebKit">
+  <title>E2E: 73/73 Chromium · Firefox · WebKit</title>
+  <rect width="260" height="20" rx="4" fill="#34d399"/>
+  <rect width="31" height="20" rx="4" fill="#0B192E"/><path d="M31 0h6v20h-6z" fill="#34d399"/>
+  <g text-anchor="middle" dominant-baseline="central" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="700" letter-spacing="0">
+    <text x="15.5" y="10" fill="#FFFFFF">E2E</text>
+    <text x="145.5" y="10" fill="#FFFFFF">73/73 Chromium · Firefox · WebKit</text>
+  </g>
+</svg>
