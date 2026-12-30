@@ -8,7 +8,7 @@
   <a href="https://github.com/muhib-karim/google-photos-toolbox/releases/latest"><img src="docs/badge-release.svg" alt="Latest release" /></a>
   <a href="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/google-photos-toolbox/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="https://github.com/muhib-karim/google-photos-toolbox/blob/main/LICENSE"><img src="docs/badge-license-mit.svg" alt="MIT License" /></a>
-  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases"><img src="docs/badge-downloads.svg" alt="Downloads" /></a>
+  <a href="https://github.com/muhib-karim/google-photos-toolbox/releases"><img src="https://badge-service.ai-dev-2024.workers.dev/muhib-karim/google-photos-toolbox.svg" alt="Total downloads" /></a>
   <img src="docs/badge-tests-235-passing.svg" alt="235 tests passing" />
   <img src="docs/badge-e2e-73-73-chromium-firefox-webkit.svg" alt="73/73 browser E2E" />
   <img src="docs/badge-runtime-deps-0.svg" alt="Zero runtime dependencies" />
