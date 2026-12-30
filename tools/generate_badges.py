@@ -58,13 +58,6 @@ def collect(repo: str, token: str = "") -> dict:
     }
 
 
-def compact(value: int) -> str:
-    if value >= 1_000_000:
-        return f"{value / 1_000_000:.1f}M"
-    if value >= 10_000:
-        return f"{value / 1_000:.1f}k"
-    return f"{value:,}"
-
 
 def _escape(text: str) -> str:
     return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -97,7 +90,6 @@ def render_badge(label: str, value: str, label_color: str, value_color: str) -> 
 def render_badges(metrics: dict, label_color: str = "#0B192E") -> dict[str, str]:
     return {
         "badge-release.svg": render_badge("release", str(metrics["latest_tag"]), label_color, "#2563EB"),
-        "badge-downloads.svg": render_badge("Downloads", compact(int(metrics["total_downloads"])), label_color, "#34D399"),
     }
 
 
