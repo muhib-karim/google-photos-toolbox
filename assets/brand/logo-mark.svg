@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Google Photos Toolbox">
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#111520" stroke="rgba(255,255,255,0.16)" stroke-width="2.5"/>
+  <ellipse cx="64" cy="37" rx="19" ry="22" fill="#60a5fa"/>
+  <ellipse cx="91" cy="64" rx="22" ry="19" fill="#34d399"/>
+  <ellipse cx="64" cy="91" rx="19" ry="22" fill="#fbbf24"/>
+  <ellipse cx="37" cy="64" rx="22" ry="19" fill="#fb7185"/>
+  <circle cx="64" cy="64" r="19" fill="#0c0e14"/>
+  <circle cx="64" cy="64" r="14.5" fill="none" stroke="#f5f7fb" stroke-width="3"/>
+  <circle cx="64" cy="64" r="4.5" fill="#2563eb"/>
+</svg>
